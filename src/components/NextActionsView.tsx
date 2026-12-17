@@ -1,0 +1,694 @@
+import { useMemo, useState } from 'react';
+import {
+  CheckCircle2,
+  MapPin,
+  Phone,
+  Plus,
+  Trash2,
+  Users,
+} from 'lucide-react';
+import type {
+  EnergyLevel,
+  GtdContext,
+  NextAction,
+  PriorityLevel,
+  Project,
+  TimeEstimate,
+} from '../types/gtd';
+import { ALL_CONTEXTS } from '../utils/gtdLogic';
+import { useActionFeedback } from '../hooks/useActionFeedback';
+
+interface NextActionsViewProps {
+  nextActions: NextAction[];
+  projects: Project[];
+  onToggleComplete: (id: string) => void;
+  onDeleteAction: (id: string) => void;
+  onAddAction: (action: {
+    title: string;
+    context: GtdContext;
+    timeMinutes: TimeEstimate;
+    energy: EnergyLevel;
+    priority: PriorityLevel;
+    projectId?: string;
+    phoneNumber?: string;
+    errandLocation?: string;
+    agendaPerson?: string;
+  }) => void;
+}
+
+export function NextActionsView({
+  nextActions,
+  projects,
+  onToggleComplete,
+  onDeleteAction,
+  onAddAction,
+}: NextActionsViewProps) {
+  const [selectedContext, setSelectedContext] = useState<GtdContext | 'ALL'>('ALL');
+  const [showCompleted, setShowCompleted] = useState(false);
+  const [showAddForm, setShowAddForm] = useState(false);
+
+  const [title, setTitle] = useState('');
+  const [context, setContext] = useState<GtdContext>('@At Computer');
+  const [timeMinutes, setTimeMinutes] = useState<TimeEstimate>(15);
+  const [energy, setEnergy] = useState<EnergyLevel>('medium');
+  const [priority, setPriority] = useState<PriorityLevel>('medium');
+  const [projectId, setProjectId] = useState('');
+  const [phoneNumber, setPhoneNumber] = useState('');
+  const [errandLocation, setErrandLocation] = useState('');
+  const [agendaPerson, setAgendaPerson] = useState('');
+  const [error, setError] = useState('');
+  const { isCompleting, isDeleting, triggerComplete, triggerDelete } =
+    useActionFeedback();
+
+  const projectMap = useMemo(() => {
+    const map = new Map<string, Project>();
+    projects.forEach((p) => map.set(p.id, p));
+    return map;
+  }, [projects]);
+
+  const openActions = useMemo(
+    () => nextActions.filter((a) => !a.completed),
+    [nextActions]
+  );
+
+  const completedActions = useMemo(
+    () => nextActions.filter((a) => a.completed),
+    [nextActions]
+  );
+
+  const contextsToDisplay =
+    selectedContext === 'ALL' ? ALL_CONTEXTS : [selectedContext];
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!title.trim()) {
+      setError('Describe the next physical action.');
+      return;
+    }
+    onAddAction({
+      title: title.trim(),
+      context,
+      timeMinutes,
+      energy,
+      priority,
+      projectId: projectId || undefined,
+      phoneNumber: phoneNumber.trim() || undefined,
+      errandLocation: errandLocation.trim() || undefined,
+      agendaPerson: agendaPerson.trim() || undefined,
+    });
+    setTitle('');
+    setPhoneNumber('');
+    setErrandLocation('');
+    setAgendaPerson('');
+    setProjectId('');
+    setError('');
+    setShowAddForm(false);
+  };
+
+  return (
+    <div className="space-y-6">
+      <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div>
+          <p className="text-xs font-medium text-[#A3A3A3]">
+            Stage 3 — Organize by Context
+          </p>
+          <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-[#F5F5F5] mt-1">
+            Next Actions{' '}
+            <span className="font-mono text-xl tabular-nums text-[#E5E5E5] font-medium">
+              ({openActions.length})
+            </span>
+          </h1>
+        </div>
+
+        <div className="flex items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => setShowCompleted((v) => !v)}
+            className={`min-h-[44px] px-3.5 py-2 rounded-xl border text-xs font-medium transition-colors whitespace-nowrap ${
+              showCompleted
+                ? 'bg-[#38BDF8]/15 border-[#38BDF8] text-[#38BDF8]'
+                : 'bg-[#0D0D0D] border-[#262626] text-[#A3A3A3] hover:text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10'
+            }`}
+          >
+            {showCompleted
+              ? 'Hide Completed'
+              : `Completed (${completedActions.length})`}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowAddForm((v) => !v)}
+            className="min-h-[44px] px-4 py-2 rounded-xl bg-[#E5E5E5] border border-[#E5E5E5] text-[#000000] text-xs font-semibold hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 hover:text-[#F5F5F5] flex items-center gap-1.5 transition-colors whitespace-nowrap"
+          >
+            <Plus className="w-4 h-4 stroke-[2.5]" aria-hidden="true" />
+            <span>New Action</span>
+          </button>
+        </div>
+      </header>
+
+      {/* Context Filter Bar */}
+      <div
+        className="flex flex-wrap gap-1.5"
+        role="group"
+        aria-label="Filter next actions by context"
+      >
+        <button
+          type="button"
+          onClick={() => setSelectedContext('ALL')}
+          className={`min-h-[38px] px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors whitespace-nowrap ${
+            selectedContext === 'ALL'
+              ? 'bg-[#38BDF8]/15 border-[#38BDF8] text-[#38BDF8] font-semibold'
+              : 'bg-[#0D0D0D] border-[#262626] text-[#A3A3A3] hover:text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10'
+          }`}
+        >
+          All ({openActions.length})
+        </button>
+        {ALL_CONTEXTS.map((ctx) => {
+          const count = openActions.filter((a) => a.context === ctx).length;
+          return (
+            <button
+              key={ctx}
+              type="button"
+              onClick={() => setSelectedContext(ctx)}
+              className={`min-h-[38px] px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors whitespace-nowrap ${
+                selectedContext === ctx
+                  ? 'bg-[#38BDF8]/15 border-[#38BDF8] text-[#38BDF8] font-semibold'
+                  : 'bg-[#0D0D0D] border-[#262626] text-[#A3A3A3] hover:text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10'
+              }`}
+            >
+              {ctx}{' '}
+              <span className="font-mono tabular-nums opacity-80">{count}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Add Next Action Form */}
+      {showAddForm && (
+        <form
+          onSubmit={handleSubmit}
+          className="p-4 rounded-2xl bg-[#0D0D0D] border border-[#262626] space-y-3"
+        >
+          <div>
+            <label htmlFor="na-title" className="block text-xs text-[#A3A3A3] mb-1">
+              Next physical action
+            </label>
+            <input
+              id="na-title"
+              type="text"
+              value={title}
+              onChange={(e) => {
+                setTitle(e.target.value);
+                if (error) setError('');
+              }}
+              placeholder="e.g., Call tire shop on North Ave for winter tire quotes"
+              className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-[#000000] border border-[#262626] text-sm text-[#F5F5F5]"
+            />
+            {error && (
+              <p className="text-xs text-[#FB7185] mt-1" role="alert">
+                {error}
+              </p>
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            <div>
+              <label htmlFor="na-context" className="block text-xs text-[#A3A3A3] mb-1">
+                Context
+              </label>
+              <select
+                id="na-context"
+                value={context}
+                onChange={(e) => setContext(e.target.value as GtdContext)}
+                className="w-full min-h-[44px] px-2.5 py-2 rounded-xl bg-[#000000] border border-[#262626] text-xs text-[#F5F5F5]"
+              >
+                {ALL_CONTEXTS.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="na-time" className="block text-xs text-[#A3A3A3] mb-1">
+                Time
+              </label>
+              <select
+                id="na-time"
+                value={timeMinutes}
+                onChange={(e) =>
+                  setTimeMinutes(Number(e.target.value) as TimeEstimate)
+                }
+                className="w-full min-h-[44px] px-2.5 py-2 rounded-xl bg-[#000000] border border-[#262626] text-xs text-[#F5F5F5]"
+              >
+                <option value={5}>5 min</option>
+                <option value={15}>15 min</option>
+                <option value={30}>30 min</option>
+                <option value={60}>1h+</option>
+              </select>
+            </div>
+            <div>
+              <label htmlFor="na-energy" className="block text-xs text-[#A3A3A3] mb-1">
+                Energy
+              </label>
+              <select
+                id="na-energy"
+                value={energy}
+                onChange={(e) => setEnergy(e.target.value as EnergyLevel)}
+                className="w-full min-h-[44px] px-2.5 py-2 rounded-xl bg-[#000000] border border-[#262626] text-xs text-[#F5F5F5]"
+              >
+                <option value="low">Low</option>
+                <option value="medium">Medium</option>
+                <option value="high">High</option>
+              </select>
+            </div>
+            <div>
+              <label htmlFor="na-priority" className="block text-xs text-[#A3A3A3] mb-1">
+                Priority
+              </label>
+              <select
+                id="na-priority"
+                value={priority}
+                onChange={(e) => setPriority(e.target.value as PriorityLevel)}
+                className="w-full min-h-[44px] px-2.5 py-2 rounded-xl bg-[#000000] border border-[#262626] text-xs text-[#F5F5F5]"
+              >
+                <option value="high">High</option>
+                <option value="medium">Medium</option>
+                <option value="low">Low</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div>
+              <label htmlFor="na-project" className="block text-xs text-[#A3A3A3] mb-1">
+                Project (optional)
+              </label>
+              <select
+                id="na-project"
+                value={projectId}
+                onChange={(e) => setProjectId(e.target.value)}
+                className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-[#000000] border border-[#262626] text-xs text-[#F5F5F5]"
+              >
+                <option value="">Standalone action (no project)</option>
+                {projects
+                  .filter((p) => p.status === 'active')
+                  .map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.title}
+                    </option>
+                  ))}
+              </select>
+            </div>
+
+            {context === '@Calls' && (
+              <div>
+                <label htmlFor="na-phone" className="block text-xs text-[#A3A3A3] mb-1">
+                  Phone number (optional)
+                </label>
+                <input
+                  id="na-phone"
+                  type="text"
+                  value={phoneNumber}
+                  onChange={(e) => setPhoneNumber(e.target.value)}
+                  placeholder="(555) 234-8910"
+                  className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-[#000000] border border-[#262626] text-xs text-[#F5F5F5]"
+                />
+              </div>
+            )}
+
+            {context === '@Errands' && (
+              <div>
+                <label htmlFor="na-errand" className="block text-xs text-[#A3A3A3] mb-1">
+                  Store / location (optional)
+                </label>
+                <input
+                  id="na-errand"
+                  type="text"
+                  value={errandLocation}
+                  onChange={(e) => setErrandLocation(e.target.value)}
+                  placeholder="Hardware Store"
+                  className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-[#000000] border border-[#262626] text-xs text-[#F5F5F5]"
+                />
+              </div>
+            )}
+
+            {context === '@Agendas' && (
+              <div>
+                <label htmlFor="na-agenda" className="block text-xs text-[#A3A3A3] mb-1">
+                  Person or meeting (optional)
+                </label>
+                <input
+                  id="na-agenda"
+                  type="text"
+                  value={agendaPerson}
+                  onChange={(e) => setAgendaPerson(e.target.value)}
+                  placeholder="Maya (1:1)"
+                  className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-[#000000] border border-[#262626] text-xs text-[#F5F5F5]"
+                />
+              </div>
+            )}
+          </div>
+
+          <div className="flex justify-end gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => setShowAddForm(false)}
+              className="min-h-[40px] px-3.5 py-1.5 rounded-xl border border-transparent text-xs font-medium text-[#A3A3A3] hover:text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 transition-colors"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="min-h-[40px] px-4 py-1.5 rounded-xl bg-[#E5E5E5] border border-[#E5E5E5] text-[#000000] text-xs font-semibold hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 hover:text-[#F5F5F5] transition-colors"
+            >
+              Save Action
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* Context Groups */}
+      <div className="space-y-6">
+        {contextsToDisplay.map((ctx) => {
+          const items = openActions.filter((a) => a.context === ctx);
+          if (selectedContext === 'ALL' && items.length === 0) return null;
+
+          return (
+            <section key={ctx} className="space-y-2.5">
+              <div className="flex items-center justify-between px-1">
+                <h2 className="text-sm font-semibold text-[#F5F5F5] flex items-center gap-2">
+                  <span>{ctx}</span>
+                  <span className="font-mono text-xs tabular-nums text-[#A3A3A3] font-normal">
+                    {items.length}
+                  </span>
+                </h2>
+              </div>
+
+              {items.length === 0 ? (
+                <div className="px-4 py-5 rounded-2xl bg-[#0D0D0D] border border-[#262626] text-xs text-[#A3A3A3]">
+                  No open actions in {ctx}.
+                </div>
+              ) : (
+                <div className="rounded-2xl bg-[#0D0D0D] border border-[#262626] divide-y divide-[#262626] overflow-hidden">
+                  {(() => {
+                    const useSubGroups = ctx === '@Errands' || ctx === '@Agendas';
+                    if (!useSubGroups) {
+                      return items.map((action) => {
+                        const project = action.projectId
+                          ? projectMap.get(action.projectId)
+                          : undefined;
+                        const completing = isCompleting(action.id);
+                        const deleting = isDeleting(action.id);
+                        return (
+                          <div
+                            key={action.id}
+                            className={`px-4 py-3 flex items-start justify-between gap-3 ring-1 ring-inset transition-all duration-300 ease-out ${
+                              completing
+                                ? 'bg-[#22C55E]/15 ring-[#22C55E]/70 opacity-0 translate-x-4 scale-[0.98] pointer-events-none'
+                                : deleting
+                                ? 'bg-[#DC2626]/15 ring-[#DC2626]/70 opacity-0 -translate-x-4 scale-[0.97] pointer-events-none'
+                                : 'ring-transparent hover:ring-[#38BDF8] hover:bg-[#38BDF8]/10 has-[[data-action-hover]:hover]:ring-transparent has-[[data-action-hover]:hover]:bg-transparent'
+                            }`}
+                          >
+                            <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                              <button
+                                type="button"
+                                data-action-hover="tick"
+                                onClick={() =>
+                                  triggerComplete(action.id, () =>
+                                    onToggleComplete(action.id)
+                                  )
+                                }
+                                aria-label={`Complete action: ${action.title}`}
+                                className={`min-h-[44px] min-w-[44px] -ml-2 -mt-1 flex items-center justify-center rounded-xl border transition-colors shrink-0 ${
+                                  completing
+                                    ? 'bg-[#22C55E] border-[#4ADE80] text-[#000000] animate-tick-pop'
+                                    : 'border-transparent text-[#A3A3A3] hover:text-[#000000] hover:border-[#4ADE80] hover:bg-[#22C55E]'
+                                }`}
+                              >
+                                <CheckCircle2 className="w-5 h-5" aria-hidden="true" />
+                              </button>
+
+                              <div className="min-w-0 flex-1 pt-0.5">
+                                <p
+                                  className={`text-sm font-medium leading-snug transition-colors ${
+                                    completing
+                                      ? 'text-[#34D399] line-through'
+                                      : 'text-[#F5F5F5]'
+                                  }`}
+                                >
+                                  {action.title}
+                                </p>
+                                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-1 text-xs text-[#A3A3A3]">
+                                  {action.phoneNumber && (
+                                    <>
+                                      <span className="inline-flex items-center gap-1 font-mono tabular-nums text-[#E5E5E5]">
+                                        <Phone className="w-3 h-3" aria-hidden="true" />
+                                        {action.phoneNumber}
+                                      </span>
+                                      <span aria-hidden="true">·</span>
+                                    </>
+                                  )}
+                                  <span className="font-mono tabular-nums">
+                                    {action.timeMinutes >= 60 ? '1h+' : `${action.timeMinutes}m`}
+                                  </span>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="capitalize">{action.energy} energy</span>
+                                  <span aria-hidden="true">·</span>
+                                  <span
+                                    className={
+                                      action.priority === 'high' ? 'text-[#FBBF24]' : ''
+                                    }
+                                  >
+                                    {action.priority.charAt(0).toUpperCase() +
+                                      action.priority.slice(1)}{' '}
+                                    priority
+                                  </span>
+                                  {project && (
+                                    <>
+                                      <span aria-hidden="true">·</span>
+                                      <span className="text-[#A78BFA]">
+                                        {project.title}
+                                      </span>
+                                    </>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() =>
+                                triggerDelete(action.id, () =>
+                                  onDeleteAction(action.id)
+                                )
+                              }
+                              data-action-hover="trash"
+                              aria-label={`Delete action ${action.title}`}
+                              className={`min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg border transition-colors shrink-0 ${
+                                deleting
+                                  ? 'bg-[#DC2626] border-[#F87171] text-[#FFFFFF] animate-trash-shake'
+                                  : 'border-transparent text-[#A3A3A3] hover:text-[#FFFFFF] hover:border-[#F87171] hover:bg-[#DC2626]'
+                              }`}
+                            >
+                              <Trash2 className="w-4 h-4" aria-hidden="true" />
+                            </button>
+                          </div>
+                        );
+                      });
+                    }
+
+                    const subGroups = new Map<string, NextAction[]>();
+                    items.forEach((act) => {
+                      const key =
+                        ctx === '@Errands'
+                          ? act.errandLocation || 'General Errands'
+                          : act.agendaPerson || 'General Agendas';
+                      const arr = subGroups.get(key) || [];
+                      arr.push(act);
+                      subGroups.set(key, arr);
+                    });
+
+                    return Array.from(subGroups.entries()).map(([subLabel, subItems]) => (
+                      <div key={subLabel} className="divide-y divide-[#262626]">
+                        <div className="px-4 py-2 bg-[#000000]/50 text-xs font-medium text-[#E5E5E5] flex items-center gap-1.5">
+                          {ctx === '@Errands' ? (
+                            <MapPin className="w-3.5 h-3.5" aria-hidden="true" />
+                          ) : (
+                            <Users className="w-3.5 h-3.5" aria-hidden="true" />
+                          )}
+                          <span>{subLabel}</span>
+                        </div>
+                        {subItems.map((action) => {
+                          const project = action.projectId
+                            ? projectMap.get(action.projectId)
+                            : undefined;
+                          const completing = isCompleting(action.id);
+                          const deleting = isDeleting(action.id);
+                          return (
+                            <div
+                              key={action.id}
+                              className={`px-4 py-3 flex items-start justify-between gap-3 ring-1 ring-inset transition-all duration-300 ease-out ${
+                                completing
+                                  ? 'bg-[#22C55E]/15 ring-[#22C55E]/70 opacity-0 translate-x-4 scale-[0.98] pointer-events-none'
+                                  : deleting
+                                  ? 'bg-[#DC2626]/15 ring-[#DC2626]/70 opacity-0 -translate-x-4 scale-[0.97] pointer-events-none'
+                                  : 'ring-transparent hover:ring-[#38BDF8] hover:bg-[#38BDF8]/10 has-[[data-action-hover]:hover]:ring-transparent has-[[data-action-hover]:hover]:bg-transparent'
+                              }`}
+                            >
+                              <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                                <button
+                                  type="button"
+                                  data-action-hover="tick"
+                                  onClick={() =>
+                                    triggerComplete(action.id, () =>
+                                      onToggleComplete(action.id)
+                                    )
+                                  }
+                                  aria-label={`Complete action: ${action.title}`}
+                                  className={`min-h-[44px] min-w-[44px] -ml-2 -mt-1 flex items-center justify-center rounded-xl border transition-colors shrink-0 ${
+                                    completing
+                                      ? 'bg-[#22C55E] border-[#4ADE80] text-[#000000] animate-tick-pop'
+                                      : 'border-transparent text-[#A3A3A3] hover:text-[#000000] hover:border-[#4ADE80] hover:bg-[#22C55E]'
+                                  }`}
+                                >
+                                  <CheckCircle2 className="w-5 h-5" aria-hidden="true" />
+                                </button>
+                                <div className="min-w-0 flex-1 pt-0.5">
+                                  <p
+                                    className={`text-sm font-medium leading-snug transition-colors ${
+                                      completing
+                                        ? 'text-[#34D399] line-through'
+                                        : 'text-[#F5F5F5]'
+                                    }`}
+                                  >
+                                    {action.title}
+                                  </p>
+                                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-1 text-xs text-[#A3A3A3]">
+                                    <span className="font-mono tabular-nums">
+                                      {action.timeMinutes >= 60 ? '1h+' : `${action.timeMinutes}m`}
+                                    </span>
+                                    <span aria-hidden="true">·</span>
+                                    <span className="capitalize">{action.energy} energy</span>
+                                    <span aria-hidden="true">·</span>
+                                    <span
+                                      className={
+                                        action.priority === 'high' ? 'text-[#FBBF24]' : ''
+                                      }
+                                    >
+                                      {action.priority.charAt(0).toUpperCase() +
+                                        action.priority.slice(1)}{' '}
+                                      priority
+                                    </span>
+                                    {project && (
+                                      <>
+                                        <span aria-hidden="true">·</span>
+                                        <span className="text-[#A78BFA]">
+                                          {project.title}
+                                        </span>
+                                      </>
+                                    )}
+                                  </div>
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  triggerDelete(action.id, () =>
+                                    onDeleteAction(action.id)
+                                  )
+                                }
+                                data-action-hover="trash"
+                                aria-label={`Delete action ${action.title}`}
+                                className={`min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg border transition-colors shrink-0 ${
+                                  deleting
+                                    ? 'bg-[#DC2626] border-[#F87171] text-[#FFFFFF] animate-trash-shake'
+                                    : 'border-transparent text-[#A3A3A3] hover:text-[#FFFFFF] hover:border-[#F87171] hover:bg-[#DC2626]'
+                                }`}
+                              >
+                                <Trash2 className="w-4 h-4" aria-hidden="true" />
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ));
+                  })()}
+                </div>
+              )}
+            </section>
+          );
+        })}
+      </div>
+
+      {/* Completed Actions */}
+      {showCompleted && completedActions.length > 0 && (
+        <section className="space-y-2.5 pt-2">
+          <h2 className="text-sm font-semibold text-[#A3A3A3] px-1">
+            Completed ({completedActions.length})
+          </h2>
+          <div className="rounded-2xl bg-[#0D0D0D] border border-[#262626] divide-y divide-[#262626] overflow-hidden">
+            {completedActions.map((action) => {
+              const deleting = isDeleting(action.id);
+              const completing = isCompleting(action.id);
+              return (
+                <div
+                  key={action.id}
+                  className={`px-4 py-3 flex items-center justify-between gap-3 ring-1 ring-inset transition-all duration-250 ease-out ${
+                    deleting
+                      ? 'bg-[#DC2626]/15 ring-[#DC2626]/70 opacity-0 -translate-x-4 scale-[0.97] pointer-events-none'
+                      : 'ring-transparent hover:ring-[#38BDF8] hover:bg-[#38BDF8]/10 has-[[data-action-hover]:hover]:ring-transparent has-[[data-action-hover]:hover]:bg-transparent'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <button
+                      type="button"
+                      data-action-hover="tick"
+                      onClick={() =>
+                        triggerComplete(
+                          action.id,
+                          () => onToggleComplete(action.id),
+                          { exitRow: false }
+                        )
+                      }
+                      aria-label={`Reopen action: ${action.title}`}
+                      className={`min-h-[40px] min-w-[40px] -ml-1.5 flex items-center justify-center rounded-xl border transition-colors ${
+                        completing
+                          ? 'bg-[#22C55E] border-[#4ADE80] text-[#000000] animate-tick-pop'
+                          : 'border-transparent text-[#34D399] hover:text-[#000000] hover:border-[#4ADE80] hover:bg-[#22C55E]'
+                      }`}
+                    >
+                      <CheckCircle2 className="w-5 h-5" aria-hidden="true" />
+                    </button>
+                    <div className="min-w-0">
+                      <p className="text-sm text-[#A3A3A3] line-through truncate">
+                        {action.title}
+                      </p>
+                      <p className="text-xs text-[#A3A3A3]/70">{action.context}</p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    data-action-hover="trash"
+                    onClick={() =>
+                      triggerDelete(action.id, () => onDeleteAction(action.id))
+                    }
+                    aria-label={`Delete completed action ${action.title}`}
+                    className={`min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg border transition-colors ${
+                      deleting
+                        ? 'bg-[#DC2626] border-[#F87171] text-[#FFFFFF] animate-trash-shake'
+                        : 'border-transparent text-[#A3A3A3] hover:text-[#FFFFFF] hover:border-[#F87171] hover:bg-[#DC2626]'
+                    }`}
+                  >
+                    <Trash2 className="w-4 h-4" aria-hidden="true" />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}

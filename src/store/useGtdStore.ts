@@ -1,0 +1,1202 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  doc,
+  onSnapshot,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+} from 'firebase/firestore';
+import { createEmptyGtdStore, createSeedGtdStore } from '../data/seedData';
+import { db, handleFirestoreError, OperationType } from '../firebase';
+import { useOnlineStatus } from '../hooks/usePWAInstall';
+import type {
+  CalendarEvent,
+  CalendarItemKind,
+  EnergyLevel,
+  GtdContext,
+  GtdStore,
+  HorizonArea,
+  HorizonGoal,
+  NaturalPlan,
+  PriorityLevel,
+  SomedayCategory,
+  TimeEstimate,
+} from '../types/gtd';
+import {
+  clampStoreForFirestore,
+  computeSyncStatusBadge,
+  extractGtdStoreFromDoc,
+} from '../utils/firestoreSync';
+import {
+  createId,
+  getLocalTodayISO,
+  parseAndValidateImport,
+  surfaceDueTicklerItems,
+} from '../utils/gtdLogic';
+
+const STORAGE_KEY = 'clearmind_gtd_store_v1';
+const CLOUD_WRITE_DEBOUNCE_MS = 1000;
+
+export interface CloudOwner {
+  uid: string;
+  email: string;
+}
+
+function loadInitialStore(): GtdStore {
+  const todayISO = getLocalTodayISO();
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const parsed = parseAndValidateImport(raw);
+      if (parsed.ok) {
+        const { store } = surfaceDueTicklerItems(parsed.data, todayISO);
+        return store;
+      }
+    }
+  } catch {
+    // Fallback to seed data if storage is unreadable
+  }
+  const seed = createSeedGtdStore(todayISO);
+  const { store } = surfaceDueTicklerItems(seed, todayISO);
+  return store;
+}
+
+export function useGtdStore(cloudOwner: CloudOwner | null) {
+  const [store, setStoreRaw] = useState<GtdStore>(() => loadInitialStore());
+  const [hasPendingWrites, setHasPendingWrites] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [fatalError, setFatalError] = useState<Error | null>(null);
+
+  const online = useOnlineStatus();
+  const storeRef = useRef(store);
+  storeRef.current = store;
+
+  const localMutationSeqRef = useRef(0);
+  const lastSyncedSeqRef = useRef(0);
+  const skipNextWriteRef = useRef(false);
+  const docExistsInCloudRef = useRef(false);
+  const cloudInitializedRef = useRef(false);
+  const initialCreateSentRef = useRef(false);
+  const writeTimerRef = useRef<number | null>(null);
+
+  // Throw permission/fatal Firestore errors during render so ErrorBoundary catches them
+  if (fatalError) {
+    throw fatalError;
+  }
+
+  // Persist local cache immediately on any store change
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
+    } catch {
+      // Ignore storage quota errors cleanly
+    }
+  }, [store]);
+
+  const flushCloudWrite = useCallback(
+    async (
+      targetStore: GtdStore,
+      owner: CloudOwner,
+      forceCreate = false
+    ) => {
+      const docPath = `users/${owner.uid}/gtd/state`;
+      const docRef = doc(db, 'users', owner.uid, 'gtd', 'state');
+      const clamped = clampStoreForFirestore(targetStore);
+      const seqAtStart = localMutationSeqRef.current;
+      lastSyncedSeqRef.current = seqAtStart;
+
+      setIsSaving(true);
+      setSyncError(null);
+
+      try {
+        if (forceCreate || !docExistsInCloudRef.current) {
+          docExistsInCloudRef.current = true;
+          await setDoc(docRef, {
+            ownerId: owner.uid,
+            ownerEmail: owner.email,
+            ...clamped,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          await updateDoc(docRef, {
+            version: clamped.version,
+            inbox: clamped.inbox,
+            nextActions: clamped.nextActions,
+            projects: clamped.projects,
+            calendar: clamped.calendar,
+            waitingFor: clamped.waitingFor,
+            someday: clamped.someday,
+            tickler: clamped.tickler,
+            reference: clamped.reference,
+            checklists: clamped.checklists,
+            horizons: clamped.horizons,
+            weeklyReview: clamped.weeklyReview,
+            updatedAt: serverTimestamp(),
+          });
+        }
+        setIsSaving(false);
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error);
+        setIsSaving(false);
+        setSyncError(msg);
+        if (
+          msg.toLowerCase().includes('permission') ||
+          msg.toLowerCase().includes('insufficient')
+        ) {
+          try {
+            handleFirestoreError(
+              error,
+              forceCreate ? OperationType.CREATE : OperationType.UPDATE,
+              docPath
+            );
+          } catch (structuredErr) {
+            setFatalError(
+              structuredErr instanceof Error
+                ? structuredErr
+                : new Error(String(structuredErr))
+            );
+          }
+        }
+      }
+    },
+    []
+  );
+
+  // Real-time Firestore onSnapshot listener gated strictly on authenticated owner
+  useEffect(() => {
+    if (!cloudOwner) {
+      cloudInitializedRef.current = false;
+      docExistsInCloudRef.current = false;
+      initialCreateSentRef.current = false;
+      setHasPendingWrites(false);
+      setIsSaving(false);
+      setSyncError(null);
+      return;
+    }
+
+    const docPath = `users/${cloudOwner.uid}/gtd/state`;
+    const docRef = doc(db, 'users', cloudOwner.uid, 'gtd', 'state');
+
+    const unsubscribe = onSnapshot(
+      docRef,
+      { includeMetadataChanges: true },
+      (snapshot) => {
+        setHasPendingWrites(snapshot.metadata.hasPendingWrites);
+        setSyncError(null);
+
+        if (snapshot.exists()) {
+          docExistsInCloudRef.current = true;
+          cloudInitializedRef.current = true;
+          const extracted = extractGtdStoreFromDoc(
+            snapshot.data() as Record<string, unknown>
+          );
+          if (
+            extracted &&
+            localMutationSeqRef.current === lastSyncedSeqRef.current
+          ) {
+            const todayISO = getLocalTodayISO();
+            const { store: surfaced } = surfaceDueTicklerItems(
+              extracted,
+              todayISO
+            );
+            skipNextWriteRef.current = true;
+            setStoreRaw(surfaced);
+          }
+        } else {
+          docExistsInCloudRef.current = false;
+          cloudInitializedRef.current = true;
+          if (!initialCreateSentRef.current && !snapshot.metadata.fromCache) {
+            initialCreateSentRef.current = true;
+            void flushCloudWrite(storeRef.current, cloudOwner, true);
+          }
+        }
+      },
+      (error) => {
+        const msg = error instanceof Error ? error.message : String(error);
+        setSyncError(msg);
+        try {
+          handleFirestoreError(error, OperationType.GET, docPath);
+        } catch (structuredErr) {
+          setFatalError(
+            structuredErr instanceof Error
+              ? structuredErr
+              : new Error(String(structuredErr))
+          );
+        }
+      }
+    );
+
+    return () => {
+      unsubscribe();
+      if (writeTimerRef.current !== null) {
+        window.clearTimeout(writeTimerRef.current);
+        writeTimerRef.current = null;
+      }
+    };
+  }, [cloudOwner, flushCloudWrite]);
+
+  // Debounced cloud sync whenever local mutations happen
+  useEffect(() => {
+    if (!cloudOwner) return;
+    if (skipNextWriteRef.current) {
+      skipNextWriteRef.current = false;
+      return;
+    }
+    if (localMutationSeqRef.current === lastSyncedSeqRef.current) {
+      return;
+    }
+    if (!cloudInitializedRef.current) {
+      return;
+    }
+
+    if (writeTimerRef.current !== null) {
+      window.clearTimeout(writeTimerRef.current);
+    }
+
+    writeTimerRef.current = window.setTimeout(() => {
+      writeTimerRef.current = null;
+      void flushCloudWrite(storeRef.current, cloudOwner, !docExistsInCloudRef.current);
+    }, CLOUD_WRITE_DEBOUNCE_MS);
+
+    return () => {
+      if (writeTimerRef.current !== null) {
+        window.clearTimeout(writeTimerRef.current);
+        writeTimerRef.current = null;
+      }
+    };
+  }, [store, cloudOwner, flushCloudWrite]);
+
+  // Flush pending local changes immediately if user backgrounds/closes tab
+  useEffect(() => {
+    if (!cloudOwner) return;
+    const flushIfNeeded = () => {
+      if (
+        writeTimerRef.current !== null &&
+        localMutationSeqRef.current > lastSyncedSeqRef.current
+      ) {
+        window.clearTimeout(writeTimerRef.current);
+        writeTimerRef.current = null;
+        void flushCloudWrite(
+          storeRef.current,
+          cloudOwner,
+          !docExistsInCloudRef.current
+        );
+      }
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        flushIfNeeded();
+      }
+    };
+    window.addEventListener('beforeunload', flushIfNeeded);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.removeEventListener('beforeunload', flushIfNeeded);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [cloudOwner, flushCloudWrite]);
+
+  // Helper to mark every user mutation distinctly from remote snapshot hydration
+  const setStore = useCallback(
+    (updater: GtdStore | ((prev: GtdStore) => GtdStore)) => {
+      setStoreRaw((prev) => {
+        const next =
+          typeof updater === 'function'
+            ? (updater as (p: GtdStore) => GtdStore)(prev)
+            : updater;
+        if (next !== prev) {
+          localMutationSeqRef.current += 1;
+        }
+        return next;
+      });
+    },
+    []
+  );
+
+  // Periodically check if midnight passed and new Tickler items should surface
+  useEffect(() => {
+    const interval = window.setInterval(() => {
+      const todayISO = getLocalTodayISO();
+      setStore((prev) => {
+        const res = surfaceDueTicklerItems(prev, todayISO);
+        return res.surfacedCount > 0 ? res.store : prev;
+      });
+    }, 60000);
+    return () => window.clearInterval(interval);
+  }, [setStore]);
+
+  const syncStatus = useMemo(
+    () =>
+      computeSyncStatusBadge({
+        cloudEnabled: Boolean(cloudOwner),
+        online,
+        hasPendingWrites,
+        isSaving,
+        syncError,
+      }),
+    [cloudOwner, online, hasPendingWrites, isSaving, syncError]
+  );
+
+  // CAPTURE
+  const addToInbox = useCallback(
+    (text: string, notes?: string) => {
+      const trimmed = text.trim();
+      if (!trimmed) return;
+      setStore((prev) => ({
+        ...prev,
+        inbox: [
+          {
+            id: createId('inb'),
+            text: trimmed,
+            notes: notes?.trim() || undefined,
+            createdAtISO: new Date().toISOString(),
+          },
+          ...prev.inbox,
+        ],
+      }));
+    },
+    [setStore]
+  );
+
+  const addManyToInbox = useCallback(
+    (items: string[]) => {
+      const cleaned = items.map((s) => s.trim()).filter(Boolean);
+      if (cleaned.length === 0) return;
+      const now = new Date().toISOString();
+      setStore((prev) => ({
+        ...prev,
+        inbox: [
+          ...cleaned.map((text) => ({
+            id: createId('inb'),
+            text,
+            createdAtISO: now,
+          })),
+          ...prev.inbox,
+        ],
+      }));
+    },
+    [setStore]
+  );
+
+  const deleteInboxItem = useCallback(
+    (id: string) => {
+      setStore((prev) => ({
+        ...prev,
+        inbox: prev.inbox.filter((item) => item.id !== id),
+      }));
+    },
+    [setStore]
+  );
+
+  // PROCESS WIZARD OUTCOMES
+  const processInboxToTrash = useCallback(
+    (inboxId: string) => {
+      setStore((prev) => ({
+        ...prev,
+        inbox: prev.inbox.filter((item) => item.id !== inboxId),
+      }));
+    },
+    [setStore]
+  );
+
+  const processInboxToSomeday = useCallback(
+    (inboxId: string, title: string, category: SomedayCategory, notes?: string) => {
+      const todayISO = getLocalTodayISO();
+      setStore((prev) => ({
+        ...prev,
+        inbox: prev.inbox.filter((item) => item.id !== inboxId),
+        someday: [
+          {
+            id: createId('sm'),
+            title: title.trim(),
+            category,
+            notes: notes?.trim() || undefined,
+            createdAtISO: todayISO,
+          },
+          ...prev.someday,
+        ],
+      }));
+    },
+    [setStore]
+  );
+
+  const processInboxToTickler = useCallback(
+    (inboxId: string, title: string, targetDateISO: string, notes?: string) => {
+      const todayISO = getLocalTodayISO();
+      setStore((prev) => {
+        const nextStore: GtdStore = {
+          ...prev,
+          inbox: prev.inbox.filter((item) => item.id !== inboxId),
+          tickler: [
+            {
+              id: createId('tick'),
+              title: title.trim(),
+              targetDateISO,
+              notes: notes?.trim() || undefined,
+            },
+            ...prev.tickler,
+          ],
+        };
+        return surfaceDueTicklerItems(nextStore, todayISO).store;
+      });
+    },
+    [setStore]
+  );
+
+  const processInboxToReference = useCallback(
+    (inboxId: string, title: string, tag: string, content: string) => {
+      const todayISO = getLocalTodayISO();
+      setStore((prev) => ({
+        ...prev,
+        inbox: prev.inbox.filter((item) => item.id !== inboxId),
+        reference: [
+          {
+            id: createId('ref'),
+            title: title.trim(),
+            tag: tag.trim() || 'General',
+            content: content.trim(),
+            updatedAtISO: todayISO,
+          },
+          ...prev.reference,
+        ],
+      }));
+    },
+    [setStore]
+  );
+
+  const processInboxDoNowTwoMin = useCallback(
+    (inboxId: string, completedActionTitle: string, projectId?: string) => {
+      const now = new Date().toISOString();
+      setStore((prev) => ({
+        ...prev,
+        inbox: prev.inbox.filter((item) => item.id !== inboxId),
+        nextActions: [
+          {
+            id: createId('na'),
+            title: completedActionTitle.trim(),
+            context: '@Anywhere',
+            timeMinutes: 5,
+            energy: 'low',
+            priority: 'medium',
+            projectId,
+            completed: true,
+            completedAtISO: now,
+            createdAtISO: now,
+          },
+          ...prev.nextActions,
+        ],
+      }));
+    },
+    [setStore]
+  );
+
+  const processInboxToWaitingFor = useCallback(
+    (
+      inboxId: string,
+      title: string,
+      person: string,
+      notes?: string,
+      projectId?: string
+    ) => {
+      const todayISO = getLocalTodayISO();
+      setStore((prev) => ({
+        ...prev,
+        inbox: prev.inbox.filter((item) => item.id !== inboxId),
+        waitingFor: [
+          {
+            id: createId('wf'),
+            title: title.trim(),
+            person: person.trim(),
+            delegatedAtISO: todayISO,
+            notes: notes?.trim() || undefined,
+            projectId,
+            completed: false,
+          },
+          ...prev.waitingFor,
+        ],
+      }));
+    },
+    [setStore]
+  );
+
+  const processInboxToCalendar = useCallback(
+    (inboxId: string, event: Omit<CalendarEvent, 'id'>) => {
+      setStore((prev) => ({
+        ...prev,
+        inbox: prev.inbox.filter((item) => item.id !== inboxId),
+        calendar: [
+          {
+            id: createId('cal'),
+            ...event,
+          },
+          ...prev.calendar,
+        ],
+      }));
+    },
+    [setStore]
+  );
+
+  const processInboxToNextAction = useCallback(
+    (
+      inboxId: string,
+      action: {
+        title: string;
+        context: GtdContext;
+        timeMinutes: TimeEstimate;
+        energy: EnergyLevel;
+        priority: PriorityLevel;
+        projectId?: string;
+        phoneNumber?: string;
+        errandLocation?: string;
+        agendaPerson?: string;
+        notes?: string;
+      }
+    ) => {
+      const now = new Date().toISOString();
+      setStore((prev) => ({
+        ...prev,
+        inbox: prev.inbox.filter((item) => item.id !== inboxId),
+        nextActions: [
+          {
+            id: createId('na'),
+            ...action,
+            completed: false,
+            createdAtISO: now,
+          },
+          ...prev.nextActions,
+        ],
+      }));
+    },
+    [setStore]
+  );
+
+  // NEXT ACTIONS
+  const addNextAction = useCallback(
+    (action: {
+      title: string;
+      context: GtdContext;
+      timeMinutes: TimeEstimate;
+      energy: EnergyLevel;
+      priority: PriorityLevel;
+      projectId?: string;
+      phoneNumber?: string;
+      errandLocation?: string;
+      agendaPerson?: string;
+      notes?: string;
+    }) => {
+      const now = new Date().toISOString();
+      setStore((prev) => ({
+        ...prev,
+        nextActions: [
+          {
+            id: createId('na'),
+            ...action,
+            completed: false,
+            createdAtISO: now,
+          },
+          ...prev.nextActions,
+        ],
+      }));
+    },
+    [setStore]
+  );
+
+  const toggleNextActionComplete = useCallback(
+    (id: string) => {
+      const now = new Date().toISOString();
+      setStore((prev) => ({
+        ...prev,
+        nextActions: prev.nextActions.map((a) =>
+          a.id === id
+            ? {
+                ...a,
+                completed: !a.completed,
+                completedAtISO: !a.completed ? now : undefined,
+              }
+            : a
+        ),
+      }));
+    },
+    [setStore]
+  );
+
+  const deleteNextAction = useCallback(
+    (id: string) => {
+      setStore((prev) => ({
+        ...prev,
+        nextActions: prev.nextActions.filter((a) => a.id !== id),
+      }));
+    },
+    [setStore]
+  );
+
+  // PROJECTS
+  const createProject = useCallback(
+    (title: string, outcome: string, areaId?: string): string => {
+      const id = createId('proj');
+      const todayISO = getLocalTodayISO();
+      setStore((prev) => ({
+        ...prev,
+        projects: [
+          {
+            id,
+            title: title.trim(),
+            outcome: outcome.trim(),
+            supportNotes: '',
+            status: 'active',
+            areaId,
+            naturalPlan: {
+              purpose: '',
+              vision: '',
+              brainstorm: '',
+              organize: '',
+              nextActionsDraft: '',
+            },
+            createdAtISO: todayISO,
+          },
+          ...prev.projects,
+        ],
+      }));
+      return id;
+    },
+    [setStore]
+  );
+
+  const updateProject = useCallback(
+    (
+      id: string,
+      patch: {
+        title?: string;
+        outcome?: string;
+        supportNotes?: string;
+        status?: 'active' | 'completed';
+        areaId?: string;
+        naturalPlan?: Partial<NaturalPlan>;
+      }
+    ) => {
+      setStore((prev) => ({
+        ...prev,
+        projects: prev.projects.map((p) =>
+          p.id === id
+            ? {
+                ...p,
+                ...patch,
+                naturalPlan: patch.naturalPlan
+                  ? { ...p.naturalPlan, ...patch.naturalPlan }
+                  : p.naturalPlan,
+              }
+            : p
+        ),
+      }));
+    },
+    [setStore]
+  );
+
+  const deleteProject = useCallback(
+    (id: string) => {
+      setStore((prev) => ({
+        ...prev,
+        projects: prev.projects.filter((p) => p.id !== id),
+        nextActions: prev.nextActions.map((a) =>
+          a.projectId === id ? { ...a, projectId: undefined } : a
+        ),
+      }));
+    },
+    [setStore]
+  );
+
+  // CALENDAR (HARD LANDSCAPE)
+  const addCalendarEvent = useCallback(
+    (ev: {
+      title: string;
+      dateISO: string;
+      timeLabel?: string;
+      kind: CalendarItemKind;
+      location?: string;
+    }) => {
+      setStore((prev) => ({
+        ...prev,
+        calendar: [{ id: createId('cal'), ...ev }, ...prev.calendar],
+      }));
+    },
+    [setStore]
+  );
+
+  const deleteCalendarEvent = useCallback(
+    (id: string) => {
+      setStore((prev) => ({
+        ...prev,
+        calendar: prev.calendar.filter((c) => c.id !== id),
+      }));
+    },
+    [setStore]
+  );
+
+  // WAITING FOR
+  const addWaitingFor = useCallback(
+    (title: string, person: string, notes?: string, projectId?: string) => {
+      const todayISO = getLocalTodayISO();
+      setStore((prev) => ({
+        ...prev,
+        waitingFor: [
+          {
+            id: createId('wf'),
+            title: title.trim(),
+            person: person.trim(),
+            delegatedAtISO: todayISO,
+            notes: notes?.trim() || undefined,
+            projectId,
+            completed: false,
+          },
+          ...prev.waitingFor,
+        ],
+      }));
+    },
+    [setStore]
+  );
+
+  const toggleWaitingForComplete = useCallback(
+    (id: string) => {
+      setStore((prev) => ({
+        ...prev,
+        waitingFor: prev.waitingFor.map((w) =>
+          w.id === id ? { ...w, completed: !w.completed } : w
+        ),
+      }));
+    },
+    [setStore]
+  );
+
+  const recordWaitingFollowUp = useCallback(
+    (id: string) => {
+      const todayISO = getLocalTodayISO();
+      setStore((prev) => ({
+        ...prev,
+        waitingFor: prev.waitingFor.map((w) =>
+          w.id === id ? { ...w, lastFollowedUpISO: todayISO } : w
+        ),
+      }));
+    },
+    [setStore]
+  );
+
+  const deleteWaitingFor = useCallback(
+    (id: string) => {
+      setStore((prev) => ({
+        ...prev,
+        waitingFor: prev.waitingFor.filter((w) => w.id !== id),
+      }));
+    },
+    [setStore]
+  );
+
+  // SOMEDAY / MAYBE
+  const addSomedayItem = useCallback(
+    (title: string, category: SomedayCategory, notes?: string) => {
+      const todayISO = getLocalTodayISO();
+      setStore((prev) => ({
+        ...prev,
+        someday: [
+          {
+            id: createId('sm'),
+            title: title.trim(),
+            category,
+            notes: notes?.trim() || undefined,
+            createdAtISO: todayISO,
+          },
+          ...prev.someday,
+        ],
+      }));
+    },
+    [setStore]
+  );
+
+  const promoteSomedayToProject = useCallback(
+    (somedayId: string): string | null => {
+      let createdId: string | null = null;
+      const todayISO = getLocalTodayISO();
+      setStore((prev) => {
+        const target = prev.someday.find((s) => s.id === somedayId);
+        if (!target) return prev;
+        const newProjId = createId('proj');
+        createdId = newProjId;
+        return {
+          ...prev,
+          someday: prev.someday.filter((s) => s.id !== somedayId),
+          projects: [
+            {
+              id: newProjId,
+              title: target.title,
+              outcome: `Complete "${target.title}"`,
+              supportNotes: target.notes || '',
+              status: 'active',
+              naturalPlan: {
+                purpose: '',
+                vision: '',
+                brainstorm: '',
+                organize: '',
+                nextActionsDraft: '',
+              },
+              createdAtISO: todayISO,
+            },
+            ...prev.projects,
+          ],
+        };
+      });
+      return createdId;
+    },
+    [setStore]
+  );
+
+  const deleteSomedayItem = useCallback(
+    (id: string) => {
+      setStore((prev) => ({
+        ...prev,
+        someday: prev.someday.filter((s) => s.id !== id),
+      }));
+    },
+    [setStore]
+  );
+
+  // TICKLER (43-FOLDER)
+  const addTicklerItem = useCallback(
+    (title: string, targetDateISO: string, notes?: string) => {
+      const todayISO = getLocalTodayISO();
+      setStore((prev) => {
+        const nextStore: GtdStore = {
+          ...prev,
+          tickler: [
+            {
+              id: createId('tick'),
+              title: title.trim(),
+              targetDateISO,
+              notes: notes?.trim() || undefined,
+            },
+            ...prev.tickler,
+          ],
+        };
+        return surfaceDueTicklerItems(nextStore, todayISO).store;
+      });
+    },
+    [setStore]
+  );
+
+  const deleteTicklerItem = useCallback(
+    (id: string) => {
+      setStore((prev) => ({
+        ...prev,
+        tickler: prev.tickler.filter((t) => t.id !== id),
+      }));
+    },
+    [setStore]
+  );
+
+  // REFERENCE
+  const addReferenceNote = useCallback(
+    (title: string, tag: string, content: string) => {
+      const todayISO = getLocalTodayISO();
+      setStore((prev) => ({
+        ...prev,
+        reference: [
+          {
+            id: createId('ref'),
+            title: title.trim(),
+            tag: tag.trim() || 'General',
+            content: content.trim(),
+            updatedAtISO: todayISO,
+          },
+          ...prev.reference,
+        ],
+      }));
+    },
+    [setStore]
+  );
+
+  const updateReferenceNote = useCallback(
+    (id: string, patch: { title?: string; tag?: string; content?: string }) => {
+      const todayISO = getLocalTodayISO();
+      setStore((prev) => ({
+        ...prev,
+        reference: prev.reference.map((r) =>
+          r.id === id ? { ...r, ...patch, updatedAtISO: todayISO } : r
+        ),
+      }));
+    },
+    [setStore]
+  );
+
+  const deleteReferenceNote = useCallback(
+    (id: string) => {
+      setStore((prev) => ({
+        ...prev,
+        reference: prev.reference.filter((r) => r.id !== id),
+      }));
+    },
+    [setStore]
+  );
+
+  // CHECKLISTS
+  const addChecklist = useCallback(
+    (title: string, category: string, lines: string[]) => {
+      const items = lines
+        .map((l) => l.trim())
+        .filter(Boolean)
+        .map((text) => ({ id: createId('ci'), text, checked: false }));
+      setStore((prev) => ({
+        ...prev,
+        checklists: [
+          {
+            id: createId('chk'),
+            title: title.trim(),
+            category: category.trim() || 'General',
+            items,
+          },
+          ...prev.checklists,
+        ],
+      }));
+    },
+    [setStore]
+  );
+
+  const toggleChecklistItem = useCallback(
+    (checklistId: string, itemId: string) => {
+      setStore((prev) => ({
+        ...prev,
+        checklists: prev.checklists.map((chk) =>
+          chk.id === checklistId
+            ? {
+                ...chk,
+                items: chk.items.map((it) =>
+                  it.id === itemId ? { ...it, checked: !it.checked } : it
+                ),
+              }
+            : chk
+        ),
+      }));
+    },
+    [setStore]
+  );
+
+  const resetChecklist = useCallback(
+    (checklistId: string) => {
+      setStore((prev) => ({
+        ...prev,
+        checklists: prev.checklists.map((chk) =>
+          chk.id === checklistId
+            ? {
+                ...chk,
+                items: chk.items.map((it) => ({ ...it, checked: false })),
+              }
+            : chk
+        ),
+      }));
+    },
+    [setStore]
+  );
+
+  const deleteChecklist = useCallback(
+    (checklistId: string) => {
+      setStore((prev) => ({
+        ...prev,
+        checklists: prev.checklists.filter((chk) => chk.id !== checklistId),
+      }));
+    },
+    [setStore]
+  );
+
+  // HORIZONS
+  const addHorizonArea = useCallback(
+    (name: string, standard: string) => {
+      const newArea: HorizonArea = {
+        id: createId('area'),
+        name: name.trim(),
+        standard: standard.trim(),
+      };
+      setStore((prev) => ({
+        ...prev,
+        horizons: {
+          ...prev.horizons,
+          areas20k: [...prev.horizons.areas20k, newArea],
+        },
+      }));
+    },
+    [setStore]
+  );
+
+  const deleteHorizonArea = useCallback(
+    (id: string) => {
+      setStore((prev) => ({
+        ...prev,
+        horizons: {
+          ...prev.horizons,
+          areas20k: prev.horizons.areas20k.filter((a) => a.id !== id),
+        },
+      }));
+    },
+    [setStore]
+  );
+
+  const addHorizonGoal = useCallback(
+    (title: string, timeframe: string, areaId?: string) => {
+      const newGoal: HorizonGoal = {
+        id: createId('goal'),
+        title: title.trim(),
+        timeframe: timeframe.trim() || '1–2 Years',
+        areaId,
+      };
+      setStore((prev) => ({
+        ...prev,
+        horizons: {
+          ...prev.horizons,
+          goals30k: [...prev.horizons.goals30k, newGoal],
+        },
+      }));
+    },
+    [setStore]
+  );
+
+  const deleteHorizonGoal = useCallback(
+    (id: string) => {
+      setStore((prev) => ({
+        ...prev,
+        horizons: {
+          ...prev.horizons,
+          goals30k: prev.horizons.goals30k.filter((g) => g.id !== id),
+        },
+      }));
+    },
+    [setStore]
+  );
+
+  const updateHorizonsText = useCallback(
+    (patch: { vision40k?: string; purpose50k?: string }) => {
+      setStore((prev) => ({
+        ...prev,
+        horizons: {
+          ...prev.horizons,
+          ...patch,
+        },
+      }));
+    },
+    [setStore]
+  );
+
+  // WEEKLY REVIEW
+  const toggleWeeklyReviewStep = useCallback(
+    (stepId: string) => {
+      setStore((prev) => {
+        const exists = prev.weeklyReview.completedStepIds.includes(stepId);
+        const completedStepIds = exists
+          ? prev.weeklyReview.completedStepIds.filter((s) => s !== stepId)
+          : [...prev.weeklyReview.completedStepIds, stepId];
+        return {
+          ...prev,
+          weeklyReview: {
+            ...prev.weeklyReview,
+            completedStepIds,
+          },
+        };
+      });
+    },
+    [setStore]
+  );
+
+  const updateWeeklyReviewNote = useCallback(
+    (reflectionNote: string) => {
+      setStore((prev) => ({
+        ...prev,
+        weeklyReview: {
+          ...prev.weeklyReview,
+          reflectionNote,
+        },
+      }));
+    },
+    [setStore]
+  );
+
+  const finishWeeklyReview = useCallback(() => {
+    const todayISO = getLocalTodayISO();
+    setStore((prev) => ({
+      ...prev,
+      weeklyReview: {
+        ...prev.weeklyReview,
+        lastCompletedISO: todayISO,
+        completedStepIds: [],
+      },
+    }));
+  }, [setStore]);
+
+  // BACKUP & RESET
+  const importStoreData = useCallback(
+    (data: GtdStore) => {
+      const todayISO = getLocalTodayISO();
+      const { store: surfaced } = surfaceDueTicklerItems(data, todayISO);
+      setStore(surfaced);
+    },
+    [setStore]
+  );
+
+  const resetToFreshEmpty = useCallback(() => {
+    setStore(createEmptyGtdStore());
+  }, [setStore]);
+
+  const resetToSampleData = useCallback(() => {
+    const todayISO = getLocalTodayISO();
+    const seed = createSeedGtdStore(todayISO);
+    const { store: surfaced } = surfaceDueTicklerItems(seed, todayISO);
+    setStore(surfaced);
+  }, [setStore]);
+
+  return {
+    store,
+    syncStatus,
+    addToInbox,
+    addManyToInbox,
+    deleteInboxItem,
+    processInboxToTrash,
+    processInboxToSomeday,
+    processInboxToTickler,
+    processInboxToReference,
+    processInboxDoNowTwoMin,
+    processInboxToWaitingFor,
+    processInboxToCalendar,
+    processInboxToNextAction,
+    addNextAction,
+    toggleNextActionComplete,
+    deleteNextAction,
+    createProject,
+    updateProject,
+    deleteProject,
+    addCalendarEvent,
+    deleteCalendarEvent,
+    addWaitingFor,
+    toggleWaitingForComplete,
+    recordWaitingFollowUp,
+    deleteWaitingFor,
+    addSomedayItem,
+    promoteSomedayToProject,
+    deleteSomedayItem,
+    addTicklerItem,
+    deleteTicklerItem,
+    addReferenceNote,
+    updateReferenceNote,
+    deleteReferenceNote,
+    addChecklist,
+    toggleChecklistItem,
+    resetChecklist,
+    deleteChecklist,
+    addHorizonArea,
+    deleteHorizonArea,
+    addHorizonGoal,
+    deleteHorizonGoal,
+    updateHorizonsText,
+    toggleWeeklyReviewStep,
+    updateWeeklyReviewNote,
+    finishWeeklyReview,
+    importStoreData,
+    resetToFreshEmpty,
+    resetToSampleData,
+  };
+}

@@ -1,0 +1,175 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAllowedOwner(userId) {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == 'mmohamedabdulla2005@gmail.com'
+        && request.auth.uid == userId;
+    }
+
+    function isValidHorizons(horizons) {
+      return horizons is map
+        && horizons.keys().hasAll(['areas20k', 'goals30k', 'vision40k', 'purpose50k'])
+        && horizons.keys().hasOnly(['areas20k', 'goals30k', 'vision40k', 'purpose50k'])
+        && horizons.areas20k is list
+        && horizons.areas20k.size() <= 100
+        && (horizons.areas20k.size() == 0 || horizons.areas20k[0] is map)
+        && horizons.goals30k is list
+        && horizons.goals30k.size() <= 200
+        && (horizons.goals30k.size() == 0 || horizons.goals30k[0] is map)
+        && horizons.vision40k is string
+        && horizons.vision40k.size() <= 20000
+        && horizons.purpose50k is string
+        && horizons.purpose50k.size() <= 20000;
+    }
+
+    function isValidWeeklyReview(review) {
+      return review is map
+        && review.keys().hasAll(['completedStepIds', 'reflectionNote'])
+        && review.keys().hasOnly(['lastCompletedISO', 'completedStepIds', 'reflectionNote'])
+        && (!('lastCompletedISO' in review)
+          || (review.lastCompletedISO is string && review.lastCompletedISO.size() <= 32))
+        && review.completedStepIds is list
+        && review.completedStepIds.size() <= 50
+        && (review.completedStepIds.size() == 0 || review.completedStepIds[0] is string)
+        && review.reflectionNote is string
+        && review.reflectionNote.size() <= 20000;
+    }
+
+    function isValidGtdState(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'ownerEmail',
+          'version',
+          'inbox',
+          'nextActions',
+          'projects',
+          'calendar',
+          'waitingFor',
+          'someday',
+          'tickler',
+          'reference',
+          'checklists',
+          'horizons',
+          'weeklyReview',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'ownerEmail',
+          'version',
+          'inbox',
+          'nextActions',
+          'projects',
+          'calendar',
+          'waitingFor',
+          'someday',
+          'tickler',
+          'reference',
+          'checklists',
+          'horizons',
+          'weeklyReview',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.ownerEmail is string
+        && data.ownerEmail.size() <= 254
+        && data.ownerEmail == request.auth.token.email
+        && data.version is int
+        && data.version >= 1
+        && data.version <= 100
+        && data.inbox is list
+        && data.inbox.size() <= 2000
+        && (data.inbox.size() == 0 || data.inbox[0] is map)
+        && data.nextActions is list
+        && data.nextActions.size() <= 3000
+        && (data.nextActions.size() == 0 || data.nextActions[0] is map)
+        && data.projects is list
+        && data.projects.size() <= 1000
+        && (data.projects.size() == 0 || data.projects[0] is map)
+        && data.calendar is list
+        && data.calendar.size() <= 2000
+        && (data.calendar.size() == 0 || data.calendar[0] is map)
+        && data.waitingFor is list
+        && data.waitingFor.size() <= 1000
+        && (data.waitingFor.size() == 0 || data.waitingFor[0] is map)
+        && data.someday is list
+        && data.someday.size() <= 2000
+        && (data.someday.size() == 0 || data.someday[0] is map)
+        && data.tickler is list
+        && data.tickler.size() <= 2000
+        && (data.tickler.size() == 0 || data.tickler[0] is map)
+        && data.reference is list
+        && data.reference.size() <= 2000
+        && (data.reference.size() == 0 || data.reference[0] is map)
+        && data.checklists is list
+        && data.checklists.size() <= 500
+        && (data.checklists.size() == 0 || data.checklists[0] is map)
+        && isValidHorizons(data.horizons)
+        && isValidWeeklyReview(data.weeklyReview)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /users/{userId}/gtd/state {
+      allow get: if isValidId(userId) && isAllowedOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isAllowedOwner(userId)
+        && isValidGtdState(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isAllowedOwner(userId)
+        && isValidGtdState(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().ownerEmail == existing().ownerEmail
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'version',
+          'inbox',
+          'nextActions',
+          'projects',
+          'calendar',
+          'waitingFor',
+          'someday',
+          'tickler',
+          'reference',
+          'checklists',
+          'horizons',
+          'weeklyReview',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(userId) && isAllowedOwner(userId);
+    }
+  }
+}

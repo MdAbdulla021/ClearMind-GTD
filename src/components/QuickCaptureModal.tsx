@@ -1,0 +1,162 @@
+import { useEffect, useRef, useState } from 'react';
+import { X } from 'lucide-react';
+
+interface QuickCaptureModalProps {
+  open: boolean;
+  onClose: () => void;
+  onCapture: (text: string, notes?: string) => void;
+}
+
+export function QuickCaptureModal({
+  open,
+  onClose,
+  onCapture,
+}: QuickCaptureModalProps) {
+  const [text, setText] = useState('');
+  const [notes, setNotes] = useState('');
+  const [showNotes, setShowNotes] = useState(false);
+  const [error, setError] = useState('');
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (open) {
+      setError('');
+      const timer = window.setTimeout(() => {
+        inputRef.current?.focus();
+      }, 20);
+      return () => window.clearTimeout(timer);
+    }
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!text.trim()) {
+      setError('Type a thought or task before capturing.');
+      return;
+    }
+    onCapture(text, notes);
+    setText('');
+    setNotes('');
+    setShowNotes(false);
+    setError('');
+    onClose();
+  };
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="quick-capture-title"
+      className="fixed inset-0 z-50 flex items-end md:items-center justify-center bg-black/70 backdrop-blur-sm p-0 md:p-4"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="w-full md:max-w-lg bg-[#0D0D0D] border-t md:border border-[#262626] rounded-t-3xl md:rounded-2xl p-5 md:p-6 shadow-2xl">
+        <div className="flex items-center justify-between mb-4">
+          <div>
+            <h2
+              id="quick-capture-title"
+              className="text-base font-semibold text-[#F5F5F5]"
+            >
+              Quick Capture to Inbox
+            </h2>
+            <p className="text-xs text-[#A3A3A3] mt-0.5">
+              Get it out of your head now; clarify and organize it later.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close capture modal"
+            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl border border-transparent text-[#A3A3A3] hover:text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 transition-colors"
+          >
+            <X className="w-5 h-5" aria-hidden="true" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <div>
+            <label htmlFor="quick-capture-input" className="sr-only">
+              Thought or item to capture
+            </label>
+            <input
+              ref={inputRef}
+              id="quick-capture-input"
+              type="text"
+              value={text}
+              onChange={(e) => {
+                setText(e.target.value);
+                if (error) setError('');
+              }}
+              placeholder="e.g., Call mechanic about winter tires..."
+              className="w-full min-h-[48px] px-4 py-3 rounded-xl bg-[#000000] border border-[#262626] text-sm text-[#F5F5F5] placeholder-[#A3A3A3]/60 focus:outline-none focus:border-[#E5E5E5]"
+            />
+            {error && (
+              <p className="text-xs text-[#FB7185] mt-1.5" role="alert">
+                {error}
+              </p>
+            )}
+          </div>
+
+          {showNotes ? (
+            <div>
+              <label
+                htmlFor="quick-capture-notes"
+                className="block text-xs text-[#A3A3A3] mb-1.5"
+              >
+                Optional context note
+              </label>
+              <textarea
+                id="quick-capture-notes"
+                rows={2}
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="Details, link, or phone number..."
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#000000] border border-[#262626] text-sm text-[#F5F5F5] placeholder-[#A3A3A3]/60 focus:outline-none focus:border-[#E5E5E5]"
+              />
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setShowNotes(true)}
+              className="px-2.5 py-1.5 rounded-lg border border-transparent text-xs font-medium text-[#A3A3A3] hover:text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 transition-colors"
+            >
+              + Add optional note
+            </button>
+          )}
+
+          <div className="flex items-center justify-end gap-3 pt-1">
+            <button
+              type="button"
+              onClick={onClose}
+              className="min-h-[44px] px-4 py-2 rounded-xl border border-transparent text-sm font-medium text-[#A3A3A3] hover:text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 transition-colors"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="min-h-[44px] px-5 py-2 rounded-xl bg-[#E5E5E5] border border-[#E5E5E5] text-[#000000] font-semibold text-sm hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 hover:text-[#F5F5F5] transition-colors whitespace-nowrap"
+            >
+              Capture to Inbox
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}

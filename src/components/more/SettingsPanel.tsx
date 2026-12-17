@@ -1,0 +1,598 @@
+import { useRef, useState } from 'react';
+import {
+  Cloud,
+  Download,
+  Lock,
+  LogOut,
+  RotateCcw,
+  ShieldCheck,
+  ShieldOff,
+  Smartphone,
+  Trash2,
+  Upload,
+} from 'lucide-react';
+import type { GtdStore } from '../../types/gtd';
+import type { SyncStatusBadge } from '../../utils/firestoreSync';
+import { exportGtdData, parseAndValidateImport } from '../../utils/gtdLogic';
+import { validatePassphrase } from '../../utils/privacyLock';
+import { PWAInstallButton } from '../PWAInstallButton';
+
+interface SettingsPanelProps {
+  store: GtdStore;
+  userEmail: string;
+  syncStatus: SyncStatusBadge;
+  onSignOut: () => void;
+  lockEnabled: boolean;
+  lockHint?: string;
+  onEnableLock: (passphrase: string, hint?: string) => Promise<void>;
+  onChangeLock: (
+    currentPassphrase: string,
+    newPassphrase: string,
+    hint?: string
+  ) => Promise<{ ok: true } | { ok: false; error: string }>;
+  onDisableLock: (
+    currentPassphrase: string
+  ) => Promise<{ ok: true } | { ok: false; error: string }>;
+  onLockNow: () => void;
+  onImport: (data: GtdStore) => void;
+  onResetFresh: () => void;
+  onResetSample: () => void;
+}
+
+export function SettingsPanel({
+  store,
+  userEmail,
+  syncStatus,
+  onSignOut,
+  lockEnabled,
+  lockHint,
+  onEnableLock,
+  onChangeLock,
+  onDisableLock,
+  onLockNow,
+  onImport,
+  onResetFresh,
+  onResetSample,
+}: SettingsPanelProps) {
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [statusMsg, setStatusMsg] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+  const [confirmMode, setConfirmMode] = useState<'none' | 'fresh' | 'sample'>('none');
+
+  // Privacy Lock form state
+  const [newPin, setNewPin] = useState('');
+  const [confirmPin, setConfirmPin] = useState('');
+  const [hintInput, setHintInput] = useState(lockHint ?? '');
+  const [currentPin, setCurrentPin] = useState('');
+  const [lockMode, setLockMode] = useState<'idle' | 'change' | 'disable'>('idle');
+  const [lockFeedback, setLockFeedback] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+
+  const handleExport = () => {
+    const json = exportGtdData(store);
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `clearmind-gtd-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    setStatusMsg({ type: 'success', text: 'Backup (.json) downloaded.' });
+  };
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const content = String(reader.result || '');
+      const res = parseAndValidateImport(content);
+      if (res.ok) {
+        onImport(res.data);
+        setStatusMsg({
+          type: 'success',
+          text: 'Backup restored successfully.',
+        });
+      } else {
+        setStatusMsg({ type: 'error', text: res.error });
+      }
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    };
+    reader.readAsText(file);
+  };
+
+  const handleEnableLockSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLockFeedback(null);
+    const valid = validatePassphrase(newPin);
+    if (!valid.ok) {
+      setLockFeedback({ type: 'error', text: valid.error });
+      return;
+    }
+    if (newPin !== confirmPin) {
+      setLockFeedback({
+        type: 'error',
+        text: 'PIN / passphrase entries do not match.',
+      });
+      return;
+    }
+    await onEnableLock(newPin, hintInput.trim() || undefined);
+    setNewPin('');
+    setConfirmPin('');
+    setLockFeedback({
+      type: 'success',
+      text: 'Personal Privacy Lock enabled (SHA-256 hash saved locally).',
+    });
+  };
+
+  const handleChangeLockSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLockFeedback(null);
+    const valid = validatePassphrase(newPin);
+    if (!valid.ok) {
+      setLockFeedback({ type: 'error', text: valid.error });
+      return;
+    }
+    if (newPin !== confirmPin) {
+      setLockFeedback({
+        type: 'error',
+        text: 'New PIN / passphrase entries do not match.',
+      });
+      return;
+    }
+    const res = await onChangeLock(currentPin, newPin, hintInput.trim() || undefined);
+    if (!res.ok) {
+      setLockFeedback({ type: 'error', text: res.error });
+      return;
+    }
+    setCurrentPin('');
+    setNewPin('');
+    setConfirmPin('');
+    setLockMode('idle');
+    setLockFeedback({ type: 'success', text: 'Privacy Lock updated.' });
+  };
+
+  const handleDisableLockSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLockFeedback(null);
+    const res = await onDisableLock(currentPin);
+    if (!res.ok) {
+      setLockFeedback({ type: 'error', text: res.error });
+      return;
+    }
+    setCurrentPin('');
+    setHintInput('');
+    setLockMode('idle');
+    setLockFeedback({ type: 'success', text: 'Privacy Lock turned off.' });
+  };
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h2 className="text-xl font-semibold text-[#F5F5F5]">
+          Backup, Sync &amp; Privacy
+        </h2>
+        <p className="text-xs text-[#A3A3A3] mt-0.5">
+          Real-time Cloud Firestore sync with offline caching, plus extra JSON backup and PIN lock controls.
+        </p>
+      </div>
+
+      {statusMsg && (
+        <div
+          role={statusMsg.type === 'error' ? 'alert' : 'status'}
+          className={`p-3.5 rounded-xl border text-xs ${
+            statusMsg.type === 'success'
+              ? 'bg-[#34D399]/10 border-[#34D399]/40 text-[#34D399]'
+              : 'bg-[#FB7185]/10 border-[#FB7185]/40 text-[#FB7185]'
+          }`}
+        >
+          {statusMsg.text}
+        </div>
+      )}
+
+      {/* Real-Time Google Cloud Sync */}
+      <section className="p-5 rounded-2xl bg-[#0D0D0D] border border-[#262626] space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-semibold text-[#F5F5F5] flex items-center gap-2">
+              <Cloud className="w-4 h-4 text-[#E5E5E5]" aria-hidden="true" />
+              <span>Real-Time Cloud Sync (Firebase)</span>
+            </h3>
+            <p className="text-xs text-[#A3A3A3] mt-0.5">
+              Signed in as{' '}
+              <span className="font-mono text-[#F5F5F5]">{userEmail}</span> · Status:{' '}
+              <span className="text-[#34D399] font-medium">{syncStatus.label}</span>
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onSignOut}
+            className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-[#181818] border border-[#262626] text-xs font-medium text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+          >
+            <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Sign Out</span>
+          </button>
+        </div>
+      </section>
+
+      {/* Extra JSON Backup (Export / Import) */}
+      <section className="p-5 rounded-2xl bg-[#0D0D0D] border border-[#262626] space-y-4">
+        <div>
+          <h3 className="text-sm font-semibold text-[#F5F5F5]">
+            Extra Local Backup (.json)
+          </h3>
+          <p className="text-xs text-[#A3A3A3] mt-0.5">
+            Download an archive snapshot or restore from a <span className="font-mono text-[#F5F5F5]">.json</span> file anytime. Imported data syncs automatically to the cloud.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap gap-3">
+          <button
+            type="button"
+            onClick={handleExport}
+            className="min-h-[44px] px-4 py-2 rounded-xl bg-[#E5E5E5] border border-[#E5E5E5] text-[#000000] text-xs font-semibold hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 hover:text-[#F5F5F5] transition-colors inline-flex items-center gap-2 whitespace-nowrap"
+          >
+            <Download className="w-4 h-4" aria-hidden="true" />
+            <span>Export Backup (.json)</span>
+          </button>
+
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="application/json,.json"
+            onChange={handleFileChange}
+            className="hidden"
+            aria-label="Import backup file"
+          />
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className="min-h-[44px] px-4 py-2 rounded-xl bg-[#181818] border border-[#262626] text-xs font-medium text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 transition-colors inline-flex items-center gap-2 whitespace-nowrap"
+          >
+            <Upload className="w-4 h-4 text-[#E5E5E5]" aria-hidden="true" />
+            <span>Import Backup (.json)</span>
+          </button>
+        </div>
+      </section>
+
+      {/* Personal Privacy Lock */}
+      <section className="p-5 rounded-2xl bg-[#0D0D0D] border border-[#262626] space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-semibold text-[#F5F5F5] flex items-center gap-2">
+              <Lock className="w-4 h-4 text-[#E5E5E5]" aria-hidden="true" />
+              <span>Personal Privacy Lock</span>
+            </h3>
+            <p className="text-xs text-[#A3A3A3] mt-0.5">
+              Require a PIN or passphrase on startup. Only a local SHA-256 hash is stored—never your plaintext secret.
+            </p>
+          </div>
+          {lockEnabled && (
+            <button
+              type="button"
+              onClick={onLockNow}
+              className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-[#181818] border border-[#262626] text-xs font-medium text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Lock Now</span>
+            </button>
+          )}
+        </div>
+
+        {lockFeedback && (
+          <div
+            role={lockFeedback.type === 'error' ? 'alert' : 'status'}
+            className={`p-3 rounded-xl border text-xs ${
+              lockFeedback.type === 'success'
+                ? 'bg-[#34D399]/10 border-[#34D399]/40 text-[#34D399]'
+                : 'bg-[#FB7185]/10 border-[#FB7185]/40 text-[#FB7185]'
+            }`}
+          >
+            {lockFeedback.text}
+          </div>
+        )}
+
+        {!lockEnabled ? (
+          <form onSubmit={handleEnableLockSubmit} className="space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label
+                  htmlFor="lock-new-pin"
+                  className="block text-xs font-medium text-[#A3A3A3] mb-1"
+                >
+                  New PIN or Passphrase
+                </label>
+                <input
+                  id="lock-new-pin"
+                  type="password"
+                  value={newPin}
+                  onChange={(e) => setNewPin(e.target.value)}
+                  placeholder="At least 4 characters"
+                  className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-[#000000] border border-[#262626] text-sm text-[#F5F5F5] placeholder-[#A3A3A3]/60 focus:outline-none focus:border-[#E5E5E5]"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="lock-confirm-pin"
+                  className="block text-xs font-medium text-[#A3A3A3] mb-1"
+                >
+                  Confirm PIN or Passphrase
+                </label>
+                <input
+                  id="lock-confirm-pin"
+                  type="password"
+                  value={confirmPin}
+                  onChange={(e) => setConfirmPin(e.target.value)}
+                  placeholder="Re-enter PIN or passphrase"
+                  className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-[#000000] border border-[#262626] text-sm text-[#F5F5F5] placeholder-[#A3A3A3]/60 focus:outline-none focus:border-[#E5E5E5]"
+                />
+              </div>
+            </div>
+            <div>
+              <label
+                htmlFor="lock-hint"
+                className="block text-xs font-medium text-[#A3A3A3] mb-1"
+              >
+                Optional Hint
+              </label>
+              <input
+                id="lock-hint"
+                type="text"
+                value={hintInput}
+                onChange={(e) => setHintInput(e.target.value)}
+                placeholder="Reminder visible on lock screen (optional)"
+                className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-[#000000] border border-[#262626] text-sm text-[#F5F5F5] placeholder-[#A3A3A3]/60 focus:outline-none focus:border-[#E5E5E5]"
+              />
+            </div>
+            <button
+              type="submit"
+              className="min-h-[44px] px-4 py-2 rounded-xl bg-[#181818] border border-[#262626] text-xs font-semibold text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 transition-colors inline-flex items-center gap-2 whitespace-nowrap"
+            >
+              <ShieldCheck className="w-4 h-4 text-[#34D399]" aria-hidden="true" />
+              <span>Enable Privacy Lock</span>
+            </button>
+          </form>
+        ) : lockMode === 'idle' ? (
+          <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-xl bg-[#000000] border border-[#262626]">
+            <div className="flex items-center gap-2 text-xs text-[#34D399]">
+              <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>
+                Privacy Lock is active
+                {lockHint ? ` · Hint: "${lockHint}"` : ''}
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setLockFeedback(null);
+                  setLockMode('change');
+                }}
+                className="min-h-[40px] px-3 py-1.5 rounded-lg bg-[#0D0D0D] border border-[#262626] text-xs font-medium text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 transition-colors"
+              >
+                Change PIN
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setLockFeedback(null);
+                  setLockMode('disable');
+                }}
+                className="min-h-[40px] px-3 py-1.5 rounded-lg bg-[#0D0D0D] border border-[#FB7185]/40 text-xs font-medium text-[#FB7185] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 transition-colors inline-flex items-center gap-1.5"
+              >
+                <ShieldOff className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Turn Off</span>
+              </button>
+            </div>
+          </div>
+        ) : lockMode === 'change' ? (
+          <form
+            onSubmit={handleChangeLockSubmit}
+            className="p-4 rounded-xl bg-[#000000] border border-[#262626] space-y-3"
+          >
+            <div>
+              <label
+                htmlFor="lock-current-change"
+                className="block text-xs font-medium text-[#A3A3A3] mb-1"
+              >
+                Current PIN or Passphrase
+              </label>
+              <input
+                id="lock-current-change"
+                type="password"
+                value={currentPin}
+                onChange={(e) => setCurrentPin(e.target.value)}
+                className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-[#0D0D0D] border border-[#262626] text-sm text-[#F5F5F5] focus:outline-none focus:border-[#E5E5E5]"
+              />
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label
+                  htmlFor="lock-next-pin"
+                  className="block text-xs font-medium text-[#A3A3A3] mb-1"
+                >
+                  New PIN or Passphrase
+                </label>
+                <input
+                  id="lock-next-pin"
+                  type="password"
+                  value={newPin}
+                  onChange={(e) => setNewPin(e.target.value)}
+                  className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-[#0D0D0D] border border-[#262626] text-sm text-[#F5F5F5] focus:outline-none focus:border-[#E5E5E5]"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="lock-next-confirm"
+                  className="block text-xs font-medium text-[#A3A3A3] mb-1"
+                >
+                  Confirm New
+                </label>
+                <input
+                  id="lock-next-confirm"
+                  type="password"
+                  value={confirmPin}
+                  onChange={(e) => setConfirmPin(e.target.value)}
+                  className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-[#0D0D0D] border border-[#262626] text-sm text-[#F5F5F5] focus:outline-none focus:border-[#E5E5E5]"
+                />
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="submit"
+                className="min-h-[40px] px-4 py-1.5 rounded-xl bg-[#E5E5E5] border border-[#E5E5E5] text-[#000000] text-xs font-semibold hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 hover:text-[#F5F5F5] transition-colors"
+              >
+                Save New PIN
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setLockMode('idle');
+                  setCurrentPin('');
+                  setNewPin('');
+                  setConfirmPin('');
+                }}
+                className="min-h-[40px] px-3.5 py-1.5 rounded-xl border border-transparent text-xs text-[#A3A3A3] hover:text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 transition-colors"
+              >
+                Cancel
+              </button>
+            </div>
+          </form>
+        ) : (
+          <form
+            onSubmit={handleDisableLockSubmit}
+            className="p-4 rounded-xl bg-[#000000] border border-[#262626] space-y-3"
+          >
+            <div>
+              <label
+                htmlFor="lock-current-disable"
+                className="block text-xs font-medium text-[#A3A3A3] mb-1"
+              >
+                Confirm Current PIN or Passphrase to Disable
+              </label>
+              <input
+                id="lock-current-disable"
+                type="password"
+                value={currentPin}
+                onChange={(e) => setCurrentPin(e.target.value)}
+                className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-[#0D0D0D] border border-[#262626] text-sm text-[#F5F5F5] focus:outline-none focus:border-[#E5E5E5]"
+              />
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="submit"
+                className="min-h-[40px] px-4 py-1.5 rounded-xl bg-[#FB7185] text-[#000000] text-xs font-semibold"
+              >
+                Confirm Disable
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setLockMode('idle');
+                  setCurrentPin('');
+                }}
+                className="min-h-[40px] px-3.5 py-1.5 rounded-xl border border-transparent text-xs text-[#A3A3A3] hover:text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 transition-colors"
+              >
+                Cancel
+              </button>
+            </div>
+          </form>
+        )}
+      </section>
+
+      {/* Install App (PWA) */}
+      <section className="p-5 rounded-2xl bg-[#0D0D0D] border border-[#262626] space-y-4">
+        <div>
+          <h3 className="text-sm font-semibold text-[#F5F5F5] flex items-center gap-2">
+            <Smartphone className="w-4 h-4 text-[#E5E5E5]" aria-hidden="true" />
+            <span>Install App (Windows &amp; Android PWA)</span>
+          </h3>
+          <p className="text-xs text-[#A3A3A3] mt-0.5">
+            Install ClearMind GTD to your Windows desktop or Android home screen for standalone offline access.
+          </p>
+        </div>
+
+        <PWAInstallButton variant="card" />
+      </section>
+
+      {/* Reset / Start Fresh */}
+      <section className="p-5 rounded-2xl bg-[#0D0D0D] border border-[#262626] space-y-4">
+        <div>
+          <h3 className="text-sm font-semibold text-[#F5F5F5]">
+            Reset / Start Fresh
+          </h3>
+          <p className="text-xs text-[#A3A3A3] mt-0.5">
+            Clear sample entries for an empty workspace, or restore the starter GTD demo dataset.
+          </p>
+        </div>
+
+        {confirmMode === 'none' ? (
+          <div className="flex flex-wrap gap-3">
+            <button
+              type="button"
+              onClick={() => setConfirmMode('fresh')}
+              className="min-h-[44px] px-4 py-2 rounded-xl bg-[#181818] border border-[#FB7185]/40 text-xs font-medium text-[#FB7185] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 transition-colors inline-flex items-center gap-2 whitespace-nowrap"
+            >
+              <Trash2 className="w-4 h-4" aria-hidden="true" />
+              <span>Reset / Start Fresh</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setConfirmMode('sample')}
+              className="min-h-[44px] px-4 py-2 rounded-xl bg-[#181818] border border-[#262626] text-xs font-medium text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 transition-colors inline-flex items-center gap-2 whitespace-nowrap"
+            >
+              <RotateCcw className="w-4 h-4" aria-hidden="true" />
+              <span>Restore Sample Data</span>
+            </button>
+          </div>
+        ) : (
+          <div className="p-4 rounded-xl bg-[#000000] border border-[#262626] space-y-3">
+            <p className="text-xs text-[#F5F5F5]">
+              {confirmMode === 'fresh'
+                ? 'This will clear all items so you can start with a blank GTD workspace. Continue?'
+                : 'This will replace your current items with the starter GTD sample data. Continue?'}
+            </p>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  if (confirmMode === 'fresh') {
+                    onResetFresh();
+                    setStatusMsg({
+                      type: 'success',
+                      text: 'Workspace cleared. Ready for your Mind Sweep!',
+                    });
+                  } else {
+                    onResetSample();
+                    setStatusMsg({
+                      type: 'success',
+                      text: 'Sample GTD data restored.',
+                    });
+                  }
+                  setConfirmMode('none');
+                }}
+                className="min-h-[40px] px-4 py-1.5 rounded-xl bg-[#FB7185] text-[#000000] text-xs font-semibold"
+              >
+                Confirm Reset
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmMode('none')}
+                className="min-h-[40px] px-3.5 py-1.5 rounded-xl border border-transparent text-xs text-[#A3A3A3] hover:text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 transition-colors"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}

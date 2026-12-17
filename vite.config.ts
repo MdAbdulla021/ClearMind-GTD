@@ -13,11 +13,12 @@ export default defineConfig(() => {
       VitePWA({
         registerType: 'autoUpdate',
         includeAssets: [
-          'icon.svg',
-          'apple-touch-icon.png',
-          'pwa-192x192.png',
-          'pwa-512x512.png',
-          'pwa-maskable-512x512.png',
+          'icon-v2.svg',
+          'favicon-v2.ico',
+          'apple-touch-icon-v2.png',
+          'pwa-192x192-v2.png',
+          'pwa-512x512-v2.png',
+          'pwa-maskable-512x512-v2.png',
         ],
         manifest: {
           id: '/',
@@ -32,25 +33,25 @@ export default defineConfig(() => {
           theme_color: '#000000',
           icons: [
             {
-              src: '/pwa-192x192.png',
+              src: '/pwa-192x192-v2.png',
               sizes: '192x192',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-512x512.png',
+              src: '/pwa-512x512-v2.png',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-maskable-512x512.png',
+              src: '/pwa-maskable-512x512-v2.png',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'maskable',
             },
             {
-              src: '/icon.svg',
+              src: '/icon-v2.svg',
               sizes: 'any',
               type: 'image/svg+xml',
               purpose: 'any',

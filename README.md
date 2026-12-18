@@ -33,27 +33,29 @@ cd ClearMind-GTD
 npm install
 ```
 
-### 2. Configure Firebase
+### 2. *(Optional)* Point to Your Own Firebase Project
 
-Copy `.env.example` to `.env` and fill in your own Firebase web app credentials (which override `firebase-applet-config.json`):
+Out of the box, the repository builds with its default `firebase-applet-config.json` and lets any verified Google account sign in to an isolated workspace.
 
-```bash
-cp .env.example .env
+If you want to self-host against **your own** Firebase project, replace the client config in `firebase-applet-config.json` with your Firebase web app settings:
+
+```json
+{
+  "projectId": "your-firebase-project-id",
+  "appId": "1:...:web:...",
+  "apiKey": "your-firebase-web-api-key",
+  "authDomain": "your-firebase-project-id.firebaseapp.com",
+  "firestoreDatabaseId": "(default)",
+  "storageBucket": "your-firebase-project-id.firebasestorage.app",
+  "messagingSenderId": "your-messaging-sender-id"
+}
 ```
 
-Set the `VITE_FIREBASE_*` environment variables in `.env` (or update `firebase-applet-config.json` directly for your own project):
+Use `"(default)"` for the standard Firestore database, or your named Firestore database ID.
 
-- `VITE_FIREBASE_API_KEY`
-- `VITE_FIREBASE_AUTH_DOMAIN`
-- `VITE_FIREBASE_PROJECT_ID`
-- `VITE_FIREBASE_STORAGE_BUCKET`
-- `VITE_FIREBASE_MESSAGING_SENDER_ID`
-- `VITE_FIREBASE_APP_ID`
-- `VITE_FIREBASE_DATABASE_ID` (use `"(default)"` for the standard Firestore database, or your named database ID)
+### 3. Configure Firebase Auth & Security Rules (Self-Hosting Only)
 
-### 3. Configure Firebase Auth & Security Rules
-
-In the Firebase Console for your project:
+In the Firebase Console for your own project:
 
 1. **Authentication → Sign-in method:** Enable the **Google** provider.
 2. **Authentication → Settings → Authorized domains:** Add every domain where you will host the app (keep `localhost` for local development).

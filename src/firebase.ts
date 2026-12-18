@@ -7,27 +7,7 @@ import {
   persistentMultipleTabManager,
   type Firestore,
 } from 'firebase/firestore';
-import bundledFirebaseConfig from '../firebase-applet-config.json';
-
-const firebaseConfig = {
-  apiKey:
-    import.meta.env.VITE_FIREBASE_API_KEY || bundledFirebaseConfig.apiKey,
-  authDomain:
-    import.meta.env.VITE_FIREBASE_AUTH_DOMAIN ||
-    bundledFirebaseConfig.authDomain,
-  projectId:
-    import.meta.env.VITE_FIREBASE_PROJECT_ID || bundledFirebaseConfig.projectId,
-  storageBucket:
-    import.meta.env.VITE_FIREBASE_STORAGE_BUCKET ||
-    bundledFirebaseConfig.storageBucket,
-  messagingSenderId:
-    import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID ||
-    bundledFirebaseConfig.messagingSenderId,
-  appId: import.meta.env.VITE_FIREBASE_APP_ID || bundledFirebaseConfig.appId,
-  firestoreDatabaseId:
-    import.meta.env.VITE_FIREBASE_DATABASE_ID ||
-    bundledFirebaseConfig.firestoreDatabaseId,
-};
+import firebaseConfig from '../firebase-applet-config.json';
 
 export function isEmailAllowed(
   email?: string | null,

@@ -10,6 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import { MIND_SWEEP_TRIGGERS } from '../data/gtdConstants';
+import type { GoogleSyncRunState } from '../hooks/useGoogleIntegrations';
 import type { InboxItem, VoiceNoteMeta } from '../types/gtd';
 import { formatShortDate } from '../utils/gtdLogic';
 import { useActionFeedback } from '../hooks/useActionFeedback';
@@ -19,6 +20,7 @@ import {
   splitMindSweepSpeech,
 } from '../utils/voiceLogic';
 import { saveVoiceBlob } from '../utils/voiceStorage';
+import { GoogleSyncActionChip, GoogleSyncAlert } from './GoogleSyncBanner';
 import { VoiceMicButton, VoiceNotePlayer, VoiceNoteRecorder } from './VoiceControls';
 
 interface InboxViewProps {
@@ -31,6 +33,14 @@ interface InboxViewProps {
   onAddManyToInbox: (items: string[]) => void;
   onDeleteInboxItem: (id: string) => void;
   onStartProcess: () => void;
+  googleConnected: boolean;
+  googleConnecting: boolean;
+  googleTasksInboxEnabled: boolean;
+  googleSyncState: GoogleSyncRunState;
+  googleSyncError: string | null;
+  googleErrorHelpUrl: string | null;
+  onConnectGoogle: () => void;
+  onSyncGoogleTasks: () => void;
 }
 
 export function InboxView({
@@ -43,6 +53,14 @@ export function InboxView({
   onAddManyToInbox,
   onDeleteInboxItem,
   onStartProcess,
+  googleConnected,
+  googleConnecting,
+  googleTasksInboxEnabled,
+  googleSyncState,
+  googleSyncError,
+  googleErrorHelpUrl,
+  onConnectGoogle,
+  onSyncGoogleTasks,
 }: InboxViewProps) {
   const [quickText, setQuickText] = useState('');
   const [quickError, setQuickError] = useState('');
@@ -99,6 +117,17 @@ export function InboxView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          <GoogleSyncActionChip
+            connected={googleConnected}
+            connecting={googleConnecting}
+            enabled={googleTasksInboxEnabled}
+            syncState={googleSyncState}
+            connectLabel="Connect Google Tasks"
+            syncLabel="Sync Google Tasks"
+            onConnect={onConnectGoogle}
+            onSync={onSyncGoogleTasks}
+          />
+
           <button
             type="button"
             onClick={onOpenMindSweep}
@@ -120,6 +149,15 @@ export function InboxView({
           )}
         </div>
       </header>
+
+      <GoogleSyncAlert
+        syncError={googleSyncError}
+        errorHelpUrl={googleErrorHelpUrl}
+        connected={googleConnected}
+        connecting={googleConnecting}
+        onConnect={onConnectGoogle}
+        onRetry={onSyncGoogleTasks}
+      />
 
       {/* Inline Fast Capture Bar */}
       <form onSubmit={handleQuickAdd} className="space-y-2">
@@ -286,6 +324,14 @@ export function InboxView({
                         <>
                           <span className="text-[#FBBF24] font-medium">
                             From Tickler ({formatShortDate(item.ticklerDateISO || '')})
+                          </span>
+                          <span aria-hidden="true">·</span>
+                        </>
+                      )}
+                      {item.source === 'google-tasks' && (
+                        <>
+                          <span className="text-[#38BDF8] font-medium">
+                            From Google Tasks
                           </span>
                           <span aria-hidden="true">·</span>
                         </>

@@ -110,6 +110,7 @@ flowchart LR
 | **Core Views** | `Today` (Hard Landscape + 4-Criteria Filter), `Inbox` (Mind-Sweep Helper + Clarify Wizard), `Next` (Context/Time/Energy queues), `Projects` (Outcome tracking + Natural Planning Model), `More` hub |
 | **GTD Horizons & Tools** | `Waiting For`, `Someday / Maybe`, `43-Folder Tickler` (auto-surfaces due items to Inbox), `Reference A–Z`, reusable `Checklists`, `Six Horizons` (10k–50k ft), guided `Weekly Review` |
 | **Voice Notes** | Quick Capture audio memos, live dictation (`Web Speech API`), Android cumulative transcript deduplication, local per-UID `IndexedDB` audio storage, one-click orphan cleanup in Settings |
+| **Google Calendar & Tasks** | Two-way **Hard Landscape** event sync (`Today` + `Process` + optional `Tickler` reminders), **Google Tasks → Inbox** capture funnel (`My Tasks`), and two-way **Next Actions** sync (`ClearMind Next Actions` list) |
 | **Sync, Offline & Lock** | Multi-user Cloud Firestore sync, non-blocking offline local fallback, JSON import/export, optional per-user `SHA-256` UI Privacy PIN lock |
 | **Keyboard Shortcuts** | <kbd>N</kbd> Quick Capture · <kbd>V</kbd> Voice Capture · <kbd>P</kbd> Process Inbox |
 
@@ -153,6 +154,7 @@ Open `http://localhost:3000`. The repository builds out of the box using the inc
    - **Authentication → Sign-in method:** Enable **Google**.
    - **Authentication → Settings → Authorized domains:** Add your deployment domain and `localhost`.
    - **Firestore Database → Rules:** Publish [`firestore.rules`](./firestore.rules) to your database.
+   - *(Optional for Google Calendar & Tasks sync)* In **Google Cloud Console** for the same project, enable **Google Calendar API** and **Google Tasks API**, and include the `calendar.events` and `tasks` scopes on your OAuth consent screen.
 3. Build static assets to `dist/`:
    ```bash
    npm run build
@@ -171,7 +173,7 @@ Run all automated checks locally:
 ```bash
 npm run lint         # TypeScript strict type-check (tsc --noEmit)
 npm run lint:rules   # Firebase Security Rules static analysis
-npm test             # Pure unit test suites (gtdLogic, firestoreSync, voiceLogic, navHistory, privacyLock)
+npm test             # Pure unit test suites (gtdLogic, firestoreSync, googleSync, voiceLogic, navHistory, privacyLock)
 npm run build        # Production Vite + Workbox PWA build
 ```
 

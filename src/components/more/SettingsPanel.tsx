@@ -1,19 +1,26 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  Calendar,
+  CheckSquare,
   Cloud,
   Download,
+  ExternalLink,
   Lock,
   LogOut,
   Mic,
+  RefreshCw,
   RotateCcw,
   ShieldCheck,
   ShieldOff,
   Smartphone,
   Trash2,
+  Unplug,
   Upload,
 } from 'lucide-react';
+import type { useGoogleIntegrations } from '../../hooks/useGoogleIntegrations';
 import type { GtdStore } from '../../types/gtd';
 import type { SyncStatusBadge } from '../../utils/firestoreSync';
+import { getGoogleApiConsoleUrls } from '../../utils/googleApi';
 import { exportGtdData, parseAndValidateImport } from '../../utils/gtdLogic';
 import { validatePassphrase } from '../../utils/privacyLock';
 import {
@@ -24,6 +31,7 @@ import {
   getVoiceStorageStats,
   pruneOrphanedVoiceBlobs,
 } from '../../utils/voiceStorage';
+import { GoogleSyncAlert } from '../GoogleSyncBanner';
 import { PWAInstallButton } from '../PWAInstallButton';
 
 interface SettingsPanelProps {
@@ -47,6 +55,7 @@ interface SettingsPanelProps {
   onImport: (data: GtdStore) => void;
   onResetFresh: () => void;
   onResetSample: () => void;
+  google: ReturnType<typeof useGoogleIntegrations>;
 }
 
 export function SettingsPanel({
@@ -64,6 +73,7 @@ export function SettingsPanel({
   onImport,
   onResetFresh,
   onResetSample,
+  google,
 }: SettingsPanelProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [statusMsg, setStatusMsg] = useState<{
@@ -251,6 +261,300 @@ export function SettingsPanel({
             <span>Sign Out</span>
           </button>
         </div>
+      </section>
+
+      {/* Google Calendar & Google Tasks Integration */}
+      <section className="p-5 rounded-2xl bg-[#0D0D0D] border border-[#262626] space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-semibold text-[#F5F5F5] flex items-center gap-2">
+              <Calendar className="w-4 h-4 text-[#FB7185]" aria-hidden="true" />
+              <span>Google Calendar &amp; Google Tasks</span>
+            </h3>
+            <p className="text-xs text-[#A3A3A3] mt-0.5">
+              {google.connected ? (
+                <>
+                  Connected as{' '}
+                  <span className="font-mono text-[#F5F5F5]">
+                    {google.connectedEmail}
+                  </span>{' '}
+                  ·{' '}
+                  <span className="text-[#34D399]">
+                    {google.syncState === 'syncing'
+                      ? 'Syncing...'
+                      : google.lastSummary || 'Ready'}
+                  </span>
+                </>
+              ) : (
+                'Sync Hard Landscape events with Google Calendar, capture Google Tasks into Inbox, and sync Next Actions two-way.'
+              )}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {google.connected ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => void google.syncNow('all')}
+                  disabled={google.syncState === 'syncing'}
+                  className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-[#E5E5E5] border border-[#E5E5E5] text-[#000000] text-xs font-semibold hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 hover:text-[#F5F5F5] disabled:opacity-60 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <RefreshCw
+                    className={`w-3.5 h-3.5 ${
+                      google.syncState === 'syncing' ? 'animate-spin' : ''
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <span>
+                    {google.syncState === 'syncing' ? 'Syncing...' : 'Sync Now'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={google.disconnect}
+                  className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-[#181818] border border-[#262626] text-xs font-medium text-[#A3A3A3] hover:text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <Unplug className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Disconnect</span>
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void google.connect()}
+                disabled={google.connecting}
+                className="min-h-[40px] px-4 py-1.5 rounded-xl bg-[#E5E5E5] border border-[#E5E5E5] text-[#000000] text-xs font-semibold hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 hover:text-[#F5F5F5] disabled:opacity-60 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+              >
+                <Calendar className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>
+                  {google.connecting
+                    ? 'Connecting...'
+                    : 'Connect Google Calendar & Tasks'}
+                </span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        <GoogleSyncAlert
+          syncError={google.syncError}
+          errorHelpUrl={google.errorHelpUrl}
+          connected={google.connected}
+          connecting={google.connecting}
+          onConnect={() => void google.connect()}
+          onRetry={() => void google.syncNow('all')}
+        />
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          {/* Google Calendar card */}
+          <div className="p-4 rounded-xl bg-[#000000] border border-[#262626] space-y-3">
+            <label className="flex items-start gap-2.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={google.config.calendarEnabled}
+                onChange={(e) =>
+                  google.updateConfig({ calendarEnabled: e.target.checked })
+                }
+                className="mt-0.5 rounded border-[#262626] bg-[#0D0D0D] accent-[#FB7185]"
+              />
+              <div>
+                <span className="block text-xs font-semibold text-[#F5F5F5]">
+                  Google Calendar ↔ Hard Landscape
+                </span>
+                <span className="block text-[11px] text-[#A3A3A3] mt-0.5">
+                  Two-way sync for Today&apos;s appointments, day actions, and optional Tickler reminders.
+                </span>
+              </div>
+            </label>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label
+                  htmlFor="gcal-select"
+                  className="block text-[11px] text-[#A3A3A3] mb-1"
+                >
+                  Calendar
+                </label>
+                <select
+                  id="gcal-select"
+                  value={google.config.calendarId}
+                  onChange={(e) =>
+                    google.updateConfig({ calendarId: e.target.value })
+                  }
+                  disabled={!google.config.calendarEnabled}
+                  className="w-full min-h-[38px] px-2.5 py-1.5 rounded-lg bg-[#0D0D0D] border border-[#262626] text-xs text-[#F5F5F5] disabled:opacity-50"
+                >
+                  <option value="primary">Primary Calendar</option>
+                  {google.calendars
+                    .filter((c) => !c.primary && c.id !== 'primary')
+                    .map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.summary}
+                      </option>
+                    ))}
+                </select>
+              </div>
+              <div>
+                <label
+                  htmlFor="gcal-window"
+                  className="block text-[11px] text-[#A3A3A3] mb-1"
+                >
+                  Sync Window
+                </label>
+                <select
+                  id="gcal-window"
+                  value={google.config.calendarLookaheadDays}
+                  onChange={(e) =>
+                    google.updateConfig({
+                      calendarLookaheadDays: Number(e.target.value),
+                    })
+                  }
+                  disabled={!google.config.calendarEnabled}
+                  className="w-full min-h-[38px] px-2.5 py-1.5 rounded-lg bg-[#0D0D0D] border border-[#262626] text-xs text-[#F5F5F5] disabled:opacity-50"
+                >
+                  <option value={7}>Today + 7 days</option>
+                  <option value={14}>Today + 14 days</option>
+                  <option value={30}>Today + 30 days</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          {/* Google Tasks card */}
+          <div className="p-4 rounded-xl bg-[#000000] border border-[#262626] space-y-3">
+            <label className="flex items-start gap-2.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={google.config.tasksInboxEnabled}
+                onChange={(e) =>
+                  google.updateConfig({ tasksInboxEnabled: e.target.checked })
+                }
+                className="mt-0.5 rounded border-[#262626] bg-[#0D0D0D] accent-[#38BDF8]"
+              />
+              <div>
+                <span className="block text-xs font-semibold text-[#F5F5F5] flex items-center gap-1.5">
+                  <CheckSquare className="w-3.5 h-3.5 text-[#38BDF8]" aria-hidden="true" />
+                  <span>Google Tasks → ClearMind Inbox</span>
+                </span>
+                <span className="block text-[11px] text-[#A3A3A3] mt-0.5">
+                  Pull quick tasks captured in Gmail, Android, or Assistant straight into Inbox.
+                </span>
+              </div>
+            </label>
+
+            <div>
+              <label
+                htmlFor="gtask-source-select"
+                className="block text-[11px] text-[#A3A3A3] mb-1"
+              >
+                Capture Source Task List
+              </label>
+              <select
+                id="gtask-source-select"
+                value={google.config.sourceTaskListId}
+                onChange={(e) =>
+                  google.updateConfig({ sourceTaskListId: e.target.value })
+                }
+                disabled={!google.config.tasksInboxEnabled}
+                className="w-full min-h-[38px] px-2.5 py-1.5 rounded-lg bg-[#0D0D0D] border border-[#262626] text-xs text-[#F5F5F5] disabled:opacity-50"
+              >
+                <option value="@default">My Tasks (Default)</option>
+                {google.taskLists
+                  .filter(
+                    (l) => l.id !== google.config.nextActionsTaskListId
+                  )
+                  .map((l) => (
+                    <option key={l.id} value={l.id}>
+                      {l.title}
+                    </option>
+                  ))}
+              </select>
+            </div>
+
+            <label className="flex items-center gap-2 text-[11px] text-[#A3A3A3] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={google.config.archiveImportedInboxTasks}
+                onChange={(e) =>
+                  google.updateConfig({
+                    archiveImportedInboxTasks: e.target.checked,
+                  })
+                }
+                disabled={!google.config.tasksInboxEnabled}
+                className="rounded border-[#262626] bg-[#0D0D0D] accent-[#38BDF8]"
+              />
+              <span>Mark captured tasks completed in source list</span>
+            </label>
+
+            <div className="pt-2 border-t border-[#262626]">
+              <label className="flex items-start gap-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={google.config.tasksNextActionsEnabled}
+                  onChange={(e) =>
+                    google.updateConfig({
+                      tasksNextActionsEnabled: e.target.checked,
+                    })
+                  }
+                  className="mt-0.5 rounded border-[#262626] bg-[#0D0D0D] accent-[#34D399]"
+                />
+                <div>
+                  <span className="block text-xs font-semibold text-[#F5F5F5]">
+                    Next Actions ↔ &ldquo;{google.config.nextActionsListTitle}&rdquo;
+                  </span>
+                  <span className="block text-[11px] text-[#A3A3A3] mt-0.5">
+                    Two-way completion sync for your active GTD Next Actions across Google Calendar &amp; mobile.
+                  </span>
+                </div>
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <details className="text-xs text-[#A3A3A3]">
+          <summary className="cursor-pointer hover:text-[#F5F5F5] select-none">
+            Google Cloud API prerequisites (for project owners &amp; self-hosting)
+          </summary>
+          <div className="mt-2 p-3 rounded-xl bg-[#000000] border border-[#262626] space-y-1.5 text-[11px]">
+            <p>
+              Ensure both APIs are enabled on your Google Cloud project (
+              <span className="font-mono text-[#F5F5F5]">
+                {getGoogleApiConsoleUrls().projectId}
+              </span>
+              ) and your OAuth consent screen allows Calendar &amp; Tasks scopes:
+            </p>
+            <div className="flex flex-wrap gap-x-4 gap-y-1 pt-0.5">
+              <a
+                href={getGoogleApiConsoleUrls().calendarApiUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-[#38BDF8] hover:underline"
+              >
+                <span>Enable Google Calendar API</span>
+                <ExternalLink className="w-3 h-3" aria-hidden="true" />
+              </a>
+              <a
+                href={getGoogleApiConsoleUrls().tasksApiUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-[#38BDF8] hover:underline"
+              >
+                <span>Enable Google Tasks API</span>
+                <ExternalLink className="w-3 h-3" aria-hidden="true" />
+              </a>
+              <a
+                href={getGoogleApiConsoleUrls().consentScreenUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-[#38BDF8] hover:underline"
+              >
+                <span>OAuth Consent Screen</span>
+                <ExternalLink className="w-3 h-3" aria-hidden="true" />
+              </a>
+            </div>
+          </div>
+        </details>
       </section>
 
       {/* Extra JSON Backup (Export / Import) */}

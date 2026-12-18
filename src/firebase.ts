@@ -52,6 +52,7 @@ export function isEmailAllowed(
 }
 
 const app = initializeApp(resolvedFirebaseConfig);
+export const firebaseProjectId = resolvedFirebaseConfig.projectId;
 
 function createFirestoreInstance(): Firestore {
   const databaseId = resolvedFirebaseConfig.firestoreDatabaseId || '(default)';

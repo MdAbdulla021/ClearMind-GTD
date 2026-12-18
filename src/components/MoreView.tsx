@@ -9,6 +9,7 @@ import {
   Sparkles,
   UserCheck,
 } from 'lucide-react';
+import type { useGoogleIntegrations } from '../hooks/useGoogleIntegrations';
 import type {
   GtdStore,
   MoreSectionId,
@@ -40,8 +41,14 @@ interface MoreViewProps {
   onAddSomeday: (title: string, category: SomedayCategory, notes?: string) => void;
   onPromoteSomeday: (id: string) => void;
   onDeleteSomeday: (id: string) => void;
-  onAddTickler: (title: string, targetDateISO: string, notes?: string) => void;
+  onAddTickler: (
+    title: string,
+    targetDateISO: string,
+    notes?: string,
+    alsoAddCalendar?: boolean
+  ) => void;
   onDeleteTickler: (id: string) => void;
+  google: ReturnType<typeof useGoogleIntegrations>;
   onAddReference: (
     title: string,
     tag: string,
@@ -165,8 +172,12 @@ export function MoreView(props: MoreViewProps) {
     {
       id: 'settings',
       title: 'Backup, Sync & Privacy',
-      subtitle: 'JSON sync, PWA install & PIN lock',
-      meta: props.lockEnabled ? 'PIN locked' : 'Offline ready',
+      subtitle: 'Google Calendar/Tasks, JSON sync, PWA & PIN lock',
+      meta: props.google.connected
+        ? 'Google linked'
+        : props.lockEnabled
+        ? 'PIN locked'
+        : 'Offline ready',
       accent: 'text-[#E5E5E5]',
       icon: Settings,
     },
@@ -272,6 +283,9 @@ export function MoreView(props: MoreViewProps) {
           items={store.tickler}
           onAdd={props.onAddTickler}
           onDelete={props.onDeleteTickler}
+          googleCalendarConnected={
+            props.google.connected && props.google.config.calendarEnabled
+          }
         />
       )}
 
@@ -340,6 +354,7 @@ export function MoreView(props: MoreViewProps) {
           onImport={props.onImport}
           onResetFresh={props.onResetFresh}
           onResetSample={props.onResetSample}
+          google={props.google}
         />
       )}
     </div>

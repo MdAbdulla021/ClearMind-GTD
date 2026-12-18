@@ -2,6 +2,13 @@
 
 All notable changes to **ClearMind GTD** are documented in this file.
 
+## [1.1.0] - 2026-12-18
+
+### Added
+- **Google Calendar Two-Way Hard Landscape Sync:** Pull today's and upcoming events into `Today`, push new scheduled commitments from `Today` and `ProcessWizard`, preserve Google Meet/event links, and optionally add all-day reminders when filing items in the `43-Folder Tickler`
+- **Google Tasks Capture & Next Actions Sync:** Pull open tasks from a chosen Google Task list (default `My Tasks`) straight into ClearMind `Inbox`, and run two-way completion/item sync between ClearMind `Next Actions` and a dedicated `ClearMind Next Actions` Google Task list
+- **Google Integration Settings & Diagnostics:** Per-account configuration in `Settings` (calendar selector, lookahead window, capture list selector, source completion toggle, and Google Cloud API setup links) backed by pure unit-tested sync helpers (`googleSync.ts` / `googleSync.test.ts`)
+
 ## [1.0.0] - 2026-12-18
 
 ### Added

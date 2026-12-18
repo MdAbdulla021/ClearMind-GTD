@@ -7,6 +7,7 @@ import {
   Trash2,
   Users,
 } from 'lucide-react';
+import type { GoogleSyncRunState } from '../hooks/useGoogleIntegrations';
 import type {
   EnergyLevel,
   GtdContext,
@@ -18,6 +19,7 @@ import type {
 import { ALL_CONTEXTS } from '../utils/gtdLogic';
 import { useActionFeedback } from '../hooks/useActionFeedback';
 import { appendDictatedText } from '../utils/voiceLogic';
+import { GoogleSyncActionChip, GoogleSyncAlert } from './GoogleSyncBanner';
 import { VoiceMicButton, VoiceNotePlayer } from './VoiceControls';
 
 interface NextActionsViewProps {
@@ -36,6 +38,14 @@ interface NextActionsViewProps {
     errandLocation?: string;
     agendaPerson?: string;
   }) => void;
+  googleConnected: boolean;
+  googleConnecting: boolean;
+  googleTasksNextEnabled: boolean;
+  googleSyncState: GoogleSyncRunState;
+  googleSyncError: string | null;
+  googleErrorHelpUrl: string | null;
+  onConnectGoogle: () => void;
+  onSyncGoogleTasks: () => void;
 }
 
 export function NextActionsView({
@@ -44,6 +54,14 @@ export function NextActionsView({
   onToggleComplete,
   onDeleteAction,
   onAddAction,
+  googleConnected,
+  googleConnecting,
+  googleTasksNextEnabled,
+  googleSyncState,
+  googleSyncError,
+  googleErrorHelpUrl,
+  onConnectGoogle,
+  onSyncGoogleTasks,
 }: NextActionsViewProps) {
   const [selectedContext, setSelectedContext] = useState<GtdContext | 'ALL'>('ALL');
   const [showCompleted, setShowCompleted] = useState(false);
@@ -122,7 +140,18 @@ export function NextActionsView({
           </h1>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <GoogleSyncActionChip
+            connected={googleConnected}
+            connecting={googleConnecting}
+            enabled={googleTasksNextEnabled}
+            syncState={googleSyncState}
+            connectLabel="Connect Google Tasks"
+            syncLabel="Sync Tasks"
+            onConnect={onConnectGoogle}
+            onSync={onSyncGoogleTasks}
+          />
+
           <button
             type="button"
             onClick={() => setShowCompleted((v) => !v)}
@@ -147,6 +176,15 @@ export function NextActionsView({
           </button>
         </div>
       </header>
+
+      <GoogleSyncAlert
+        syncError={googleSyncError}
+        errorHelpUrl={googleErrorHelpUrl}
+        connected={googleConnected}
+        connecting={googleConnecting}
+        onConnect={onConnectGoogle}
+        onRetry={onSyncGoogleTasks}
+      />
 
       {/* Context Filter Bar */}
       <div
@@ -486,6 +524,14 @@ export function NextActionsView({
                                       </span>
                                     </>
                                   )}
+                                  {action.googleTaskId && (
+                                    <>
+                                      <span aria-hidden="true">·</span>
+                                      <span className="text-[#38BDF8]">
+                                        Google Tasks
+                                      </span>
+                                    </>
+                                  )}
                                 </div>
                                 {action.voiceNote && (
                                   <div className="mt-2 max-w-md" data-action-hover="voice">
@@ -604,6 +650,14 @@ export function NextActionsView({
                                         <span aria-hidden="true">·</span>
                                         <span className="text-[#A78BFA]">
                                           {project.title}
+                                        </span>
+                                      </>
+                                    )}
+                                    {action.googleTaskId && (
+                                      <>
+                                        <span aria-hidden="true">·</span>
+                                        <span className="text-[#38BDF8]">
+                                          Google Tasks
                                         </span>
                                       </>
                                     )}

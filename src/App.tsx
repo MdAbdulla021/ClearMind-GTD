@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  GoogleAuthProvider,
   getRedirectResult,
   onAuthStateChanged,
   signInWithPopup,
@@ -22,8 +23,18 @@ import { QuickCaptureModal } from './components/QuickCaptureModal';
 import { TodayView } from './components/TodayView';
 import { TopSyncBar } from './components/TopSyncBar';
 import { auth, googleProvider, isFirebaseConfigured } from './firebase';
+import { useGoogleIntegrations } from './hooks/useGoogleIntegrations';
 import { useGtdStore, type CloudOwner } from './store/useGtdStore';
-import type { MoreSectionId, TabId } from './types/gtd';
+import type {
+  CalendarItemKind,
+  EnergyLevel,
+  GtdContext,
+  MoreSectionId,
+  PriorityLevel,
+  SomedayCategory,
+  TabId,
+  TimeEstimate,
+} from './types/gtd';
 import {
   formatGoogleAuthError,
   isEmbeddedIframe,
@@ -31,6 +42,10 @@ import {
   resolveAuthUserEmail,
 } from './utils/authErrors';
 import { isAllowedOwnerUser } from './utils/firestoreSync';
+import {
+  clearGoogleTokenSession,
+  saveGoogleTokenSession,
+} from './utils/googleApi';
 import { getProjectsMissingNextAction } from './utils/gtdLogic';
 import {
   INITIAL_NAV_SNAPSHOT,
@@ -59,16 +74,30 @@ export default function App() {
   const [suggestedLocalhostUrl, setSuggestedLocalhostUrl] = useState<string | undefined>(
     undefined
   );
+  const [redirectTokenNonce, setRedirectTokenNonce] = useState(0);
 
   useEffect(() => {
-    void getRedirectResult(auth).catch((err) => {
-      const formatted = formatGoogleAuthError(err);
-      if (!formatted.isCancelled && formatted.message) {
-        setAuthError(formatted.message);
-        setCanUseRedirectFallback(false);
-        setSuggestedLocalhostUrl(formatted.suggestedLocalhostUrl);
-      }
-    });
+    void getRedirectResult(auth)
+      .then((result) => {
+        if (result?.user) {
+          const cred = GoogleAuthProvider.credentialFromResult(result);
+          if (cred?.accessToken) {
+            saveGoogleTokenSession(result.user.uid, {
+              accessToken: cred.accessToken,
+              email: result.user.email || '',
+            });
+            setRedirectTokenNonce((n) => n + 1);
+          }
+        }
+      })
+      .catch((err) => {
+        const formatted = formatGoogleAuthError(err);
+        if (!formatted.isCancelled && formatted.message) {
+          setAuthError(formatted.message);
+          setCanUseRedirectFallback(false);
+          setSuggestedLocalhostUrl(formatted.suggestedLocalhostUrl);
+        }
+      });
 
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       if (!user) {
@@ -128,6 +157,13 @@ export default function App() {
 
   const isLocked = Boolean(lockConfig?.enabled && !unlocked);
   const workspaceActive = Boolean(cloudOwner && !isLocked);
+
+  const google = useGoogleIntegrations({
+    cloudOwner,
+    workspaceActive,
+    gtd,
+    redirectTokenNonce,
+  });
 
   // Sync browser History API with in-app navigation so mobile Back steps between tabs/modals instead of exiting
   useEffect(() => {
@@ -349,9 +385,237 @@ export default function App() {
   };
 
   const handleSignOut = async () => {
+    if (cloudOwner) {
+      clearGoogleTokenSession(cloudOwner.uid);
+    }
     setCaptureVoiceMode(false);
     await signOut(auth);
     setCloudOwner(null);
+  };
+
+  // Coordinated GTD + Google Calendar / Tasks action handlers
+  const handleAddCalendarEvent = (
+    ev: {
+      title: string;
+      dateISO: string;
+      timeLabel?: string;
+      kind: CalendarItemKind;
+      location?: string;
+    },
+    alsoAddToGoogle?: boolean
+  ) => {
+    const created = gtd.addCalendarEvent(ev);
+    if (alsoAddToGoogle) {
+      void google.pushCalendarEvent(created.id, ev);
+    }
+  };
+
+  const handleDeleteCalendarEvent = (id: string) => {
+    const target = store.calendar.find((c) => c.id === id);
+    gtd.deleteCalendarEvent(id);
+    if (target) {
+      void google.removeRemoteCalendarEvent(target);
+    }
+  };
+
+  const handleDeleteInboxItem = (id: string) => {
+    const target = store.inbox.find((i) => i.id === id);
+    gtd.deleteInboxItem(id);
+    void google.completeSourceInboxTaskIfConfigured(target);
+  };
+
+  const handleProcessTrash = (inboxId: string) => {
+    const target = store.inbox.find((i) => i.id === inboxId);
+    gtd.processInboxToTrash(inboxId);
+    void google.completeSourceInboxTaskIfConfigured(target);
+  };
+
+  const handleProcessSomeday = (
+    inboxId: string,
+    title: string,
+    category: SomedayCategory,
+    notes?: string,
+    keepVoiceNote?: boolean
+  ) => {
+    const target = store.inbox.find((i) => i.id === inboxId);
+    gtd.processInboxToSomeday(inboxId, title, category, notes, keepVoiceNote);
+    void google.completeSourceInboxTaskIfConfigured(target);
+  };
+
+  const handleProcessTickler = (
+    inboxId: string,
+    title: string,
+    targetDateISO: string,
+    notes?: string,
+    keepVoiceNote?: boolean,
+    alsoAddCalendar?: boolean
+  ) => {
+    const target = store.inbox.find((i) => i.id === inboxId);
+    const created = gtd.processInboxToTickler(
+      inboxId,
+      title,
+      targetDateISO,
+      notes,
+      keepVoiceNote
+    );
+    void google.completeSourceInboxTaskIfConfigured(target);
+    if (alsoAddCalendar) {
+      void google.pushTicklerReminderToCalendar(
+        created.id,
+        created.title,
+        created.targetDateISO,
+        created.notes
+      );
+    }
+  };
+
+  const handleProcessReference = (
+    inboxId: string,
+    title: string,
+    tag: string,
+    content: string,
+    keepVoiceNote?: boolean
+  ) => {
+    const target = store.inbox.find((i) => i.id === inboxId);
+    gtd.processInboxToReference(inboxId, title, tag, content, keepVoiceNote);
+    void google.completeSourceInboxTaskIfConfigured(target);
+  };
+
+  const handleProcessTwoMin = (
+    inboxId: string,
+    completedActionTitle: string,
+    projectId?: string,
+    keepVoiceNote?: boolean
+  ) => {
+    const target = store.inbox.find((i) => i.id === inboxId);
+    gtd.processInboxDoNowTwoMin(
+      inboxId,
+      completedActionTitle,
+      projectId,
+      keepVoiceNote
+    );
+    void google.completeSourceInboxTaskIfConfigured(target);
+  };
+
+  const handleProcessDelegate = (
+    inboxId: string,
+    title: string,
+    person: string,
+    notes?: string,
+    projectId?: string,
+    keepVoiceNote?: boolean
+  ) => {
+    const target = store.inbox.find((i) => i.id === inboxId);
+    gtd.processInboxToWaitingFor(
+      inboxId,
+      title,
+      person,
+      notes,
+      projectId,
+      keepVoiceNote
+    );
+    void google.completeSourceInboxTaskIfConfigured(target);
+  };
+
+  const handleProcessDeferCalendar = (
+    inboxId: string,
+    ev: {
+      title: string;
+      dateISO: string;
+      timeLabel?: string;
+      kind: CalendarItemKind;
+    },
+    alsoAddToGoogle?: boolean
+  ) => {
+    const target = store.inbox.find((i) => i.id === inboxId);
+    const created = gtd.processInboxToCalendar(inboxId, ev);
+    void google.completeSourceInboxTaskIfConfigured(target);
+    if (alsoAddToGoogle) {
+      void google.pushCalendarEvent(created.id, ev);
+    }
+  };
+
+  const handleProcessDeferNextAction = (
+    inboxId: string,
+    action: {
+      title: string;
+      context: GtdContext;
+      timeMinutes: TimeEstimate;
+      energy: EnergyLevel;
+      priority: PriorityLevel;
+      projectId?: string;
+      phoneNumber?: string;
+      errandLocation?: string;
+      agendaPerson?: string;
+      notes?: string;
+    },
+    keepVoiceNote?: boolean
+  ) => {
+    const target = store.inbox.find((i) => i.id === inboxId);
+    const created = gtd.processInboxToNextAction(
+      inboxId,
+      action,
+      keepVoiceNote
+    );
+    void google.completeSourceInboxTaskIfConfigured(target);
+    void google.pushNewNextAction(created);
+  };
+
+  const handleAddNextAction = (action: {
+    title: string;
+    context: GtdContext;
+    timeMinutes: TimeEstimate;
+    energy: EnergyLevel;
+    priority: PriorityLevel;
+    projectId?: string;
+    phoneNumber?: string;
+    errandLocation?: string;
+    agendaPerson?: string;
+    notes?: string;
+  }) => {
+    const created = gtd.addNextAction(action);
+    void google.pushNewNextAction(created);
+  };
+
+  const handleToggleNextActionComplete = (id: string) => {
+    const target = store.nextActions.find((a) => a.id === id);
+    gtd.toggleNextActionComplete(id);
+    if (target) {
+      void google.syncNextActionCompletion(target, !target.completed);
+    }
+  };
+
+  const handleDeleteNextAction = (id: string) => {
+    const target = store.nextActions.find((a) => a.id === id);
+    gtd.deleteNextAction(id);
+    if (target) {
+      void google.removeRemoteNextAction(target);
+    }
+  };
+
+  const handleAddTickler = (
+    title: string,
+    targetDateISO: string,
+    notes?: string,
+    alsoAddCalendar?: boolean
+  ) => {
+    const created = gtd.addTicklerItem(title, targetDateISO, notes);
+    if (alsoAddCalendar) {
+      void google.pushTicklerReminderToCalendar(
+        created.id,
+        created.title,
+        created.targetDateISO,
+        created.notes
+      );
+    }
+  };
+
+  const handleDeleteTickler = (id: string) => {
+    const target = store.tickler.find((t) => t.id === id);
+    gtd.deleteTicklerItem(id);
+    if (target) {
+      void google.removeRemoteTicklerReminder(target);
+    }
   };
 
   const handleUnlockAttempt = async (passphrase: string): Promise<boolean> => {
@@ -573,11 +837,19 @@ export default function App() {
                 nextActions={store.nextActions}
                 projects={store.projects}
                 inbox={store.inbox}
-                onToggleActionComplete={gtd.toggleNextActionComplete}
-                onAddCalendarEvent={gtd.addCalendarEvent}
-                onDeleteCalendarEvent={gtd.deleteCalendarEvent}
+                onToggleActionComplete={handleToggleNextActionComplete}
+                onAddCalendarEvent={handleAddCalendarEvent}
+                onDeleteCalendarEvent={handleDeleteCalendarEvent}
                 onGoToInbox={() => navigateTo({ activeTab: 'inbox' })}
                 onStartProcess={() => navigateTo({ processOpen: true })}
+                googleConnected={google.connected}
+                googleConnecting={google.connecting}
+                googleCalendarEnabled={google.config.calendarEnabled}
+                googleSyncState={google.syncState}
+                googleSyncError={google.syncError}
+                googleErrorHelpUrl={google.errorHelpUrl}
+                onConnectGoogle={() => void google.connect()}
+                onSyncGoogleCalendar={() => void google.syncNow('calendar')}
               />
             )}
 
@@ -592,8 +864,16 @@ export default function App() {
                 }
                 onAddToInbox={gtd.addToInbox}
                 onAddManyToInbox={gtd.addManyToInbox}
-                onDeleteInboxItem={gtd.deleteInboxItem}
+                onDeleteInboxItem={handleDeleteInboxItem}
                 onStartProcess={() => navigateTo({ processOpen: true })}
+                googleConnected={google.connected}
+                googleConnecting={google.connecting}
+                googleTasksInboxEnabled={google.config.tasksInboxEnabled}
+                googleSyncState={google.syncState}
+                googleSyncError={google.syncError}
+                googleErrorHelpUrl={google.errorHelpUrl}
+                onConnectGoogle={() => void google.connect()}
+                onSyncGoogleTasks={() => void google.syncNow('tasks')}
               />
             )}
 
@@ -601,9 +881,17 @@ export default function App() {
               <NextActionsView
                 nextActions={store.nextActions}
                 projects={store.projects}
-                onToggleComplete={gtd.toggleNextActionComplete}
-                onDeleteAction={gtd.deleteNextAction}
-                onAddAction={gtd.addNextAction}
+                onToggleComplete={handleToggleNextActionComplete}
+                onDeleteAction={handleDeleteNextAction}
+                onAddAction={handleAddNextAction}
+                googleConnected={google.connected}
+                googleConnecting={google.connecting}
+                googleTasksNextEnabled={google.config.tasksNextActionsEnabled}
+                googleSyncState={google.syncState}
+                googleSyncError={google.syncError}
+                googleErrorHelpUrl={google.errorHelpUrl}
+                onConnectGoogle={() => void google.connect()}
+                onSyncGoogleTasks={() => void google.syncNow('tasks')}
               />
             )}
 
@@ -629,8 +917,8 @@ export default function App() {
                 onDeleteProject={gtd.deleteProject}
                 onAddProjectVoiceNote={gtd.addProjectVoiceNote}
                 onDeleteProjectVoiceNote={gtd.deleteProjectVoiceNote}
-                onAddNextAction={gtd.addNextAction}
-                onToggleNextActionComplete={gtd.toggleNextActionComplete}
+                onAddNextAction={handleAddNextAction}
+                onToggleNextActionComplete={handleToggleNextActionComplete}
               />
             )}
 
@@ -656,8 +944,9 @@ export default function App() {
                 onAddSomeday={gtd.addSomedayItem}
                 onPromoteSomeday={handlePromoteSomeday}
                 onDeleteSomeday={gtd.deleteSomedayItem}
-                onAddTickler={gtd.addTicklerItem}
-                onDeleteTickler={gtd.deleteTicklerItem}
+                onAddTickler={handleAddTickler}
+                onDeleteTickler={handleDeleteTickler}
+                google={google}
                 onAddReference={gtd.addReferenceNote}
                 onUpdateReference={gtd.updateReferenceNote}
                 onAddReferenceVoiceNote={gtd.addReferenceVoiceNote}
@@ -721,15 +1010,18 @@ export default function App() {
         inbox={store.inbox}
         projects={store.projects}
         onClose={() => popOrNavigateTo({ ...nav, processOpen: false })}
-        onTrash={gtd.processInboxToTrash}
-        onSomeday={gtd.processInboxToSomeday}
-        onTickler={gtd.processInboxToTickler}
-        onReference={gtd.processInboxToReference}
-        onDoNowTwoMin={gtd.processInboxDoNowTwoMin}
-        onDelegate={gtd.processInboxToWaitingFor}
-        onDeferCalendar={gtd.processInboxToCalendar}
-        onDeferNextAction={gtd.processInboxToNextAction}
+        onTrash={handleProcessTrash}
+        onSomeday={handleProcessSomeday}
+        onTickler={handleProcessTickler}
+        onReference={handleProcessReference}
+        onDoNowTwoMin={handleProcessTwoMin}
+        onDelegate={handleProcessDelegate}
+        onDeferCalendar={handleProcessDeferCalendar}
+        onDeferNextAction={handleProcessDeferNextAction}
         onCreateProject={gtd.createProject}
+        googleCalendarConnected={
+          google.connected && google.config.calendarEnabled
+        }
       />
     </div>
   );

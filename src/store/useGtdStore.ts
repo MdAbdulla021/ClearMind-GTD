@@ -18,9 +18,12 @@ import type {
   GtdStore,
   HorizonArea,
   HorizonGoal,
+  InboxItem,
   NaturalPlan,
+  NextAction,
   PriorityLevel,
   SomedayCategory,
+  TicklerItem,
   TimeEstimate,
   VoiceNoteMeta,
 } from '../types/gtd';
@@ -29,6 +32,15 @@ import {
   computeSyncStatusBadge,
   extractGtdStoreFromDoc,
 } from '../utils/firestoreSync';
+import {
+  mergeGoogleCalendarEvents,
+  reconcileInboxWithGoogleTasks,
+  type NextActionsSyncPlan,
+} from '../utils/googleSync';
+import type {
+  GoogleCalendarApiEvent,
+  GoogleTaskApiItem,
+} from '../utils/googleTypes';
 import {
   createId,
   getLocalTodayISO,
@@ -498,30 +510,29 @@ export function useGtdStore(cloudOwner: CloudOwner | null) {
       targetDateISO: string,
       notes?: string,
       keepVoiceNote = true
-    ) => {
+    ): TicklerItem => {
       const todayISO = getLocalTodayISO();
       const target = storeRef.current.inbox.find((item) => item.id === inboxId);
       const voiceNote = keepVoiceNote ? target?.voiceNote : undefined;
       if (!keepVoiceNote && target?.voiceNote?.id) {
         void deleteVoiceBlob(target.voiceNote.id);
       }
+      const created: TicklerItem = {
+        id: createId('tick'),
+        title: title.trim(),
+        targetDateISO,
+        notes: notes?.trim() || undefined,
+        voiceNote,
+      };
       setStore((prev) => {
         const nextStore: GtdStore = {
           ...prev,
           inbox: prev.inbox.filter((item) => item.id !== inboxId),
-          tickler: [
-            {
-              id: createId('tick'),
-              title: title.trim(),
-              targetDateISO,
-              notes: notes?.trim() || undefined,
-              voiceNote,
-            },
-            ...prev.tickler,
-          ],
+          tickler: [created, ...prev.tickler],
         };
         return surfaceDueTicklerItems(nextStore, todayISO).store;
       });
+      return created;
     },
     [setStore]
   );
@@ -634,22 +645,21 @@ export function useGtdStore(cloudOwner: CloudOwner | null) {
   );
 
   const processInboxToCalendar = useCallback(
-    (inboxId: string, event: Omit<CalendarEvent, 'id'>) => {
+    (inboxId: string, event: Omit<CalendarEvent, 'id'>): CalendarEvent => {
       const target = storeRef.current.inbox.find((item) => item.id === inboxId);
       if (target?.voiceNote?.id) {
         void deleteVoiceBlob(target.voiceNote.id);
       }
+      const created: CalendarEvent = {
+        id: createId('cal'),
+        ...event,
+      };
       setStore((prev) => ({
         ...prev,
         inbox: prev.inbox.filter((item) => item.id !== inboxId),
-        calendar: [
-          {
-            id: createId('cal'),
-            ...event,
-          },
-          ...prev.calendar,
-        ],
+        calendar: [created, ...prev.calendar],
       }));
+      return created;
     },
     [setStore]
   );
@@ -670,27 +680,26 @@ export function useGtdStore(cloudOwner: CloudOwner | null) {
         notes?: string;
       },
       keepVoiceNote = false
-    ) => {
+    ): NextAction => {
       const now = new Date().toISOString();
       const target = storeRef.current.inbox.find((item) => item.id === inboxId);
       const voiceNote = keepVoiceNote ? target?.voiceNote : undefined;
       if (!keepVoiceNote && target?.voiceNote?.id) {
         void deleteVoiceBlob(target.voiceNote.id);
       }
+      const created: NextAction = {
+        id: createId('na'),
+        ...action,
+        voiceNote,
+        completed: false,
+        createdAtISO: now,
+      };
       setStore((prev) => ({
         ...prev,
         inbox: prev.inbox.filter((item) => item.id !== inboxId),
-        nextActions: [
-          {
-            id: createId('na'),
-            ...action,
-            voiceNote,
-            completed: false,
-            createdAtISO: now,
-          },
-          ...prev.nextActions,
-        ],
+        nextActions: [created, ...prev.nextActions],
       }));
+      return created;
     },
     [setStore]
   );
@@ -708,20 +717,19 @@ export function useGtdStore(cloudOwner: CloudOwner | null) {
       errandLocation?: string;
       agendaPerson?: string;
       notes?: string;
-    }) => {
+    }): NextAction => {
       const now = new Date().toISOString();
+      const created: NextAction = {
+        id: createId('na'),
+        ...action,
+        completed: false,
+        createdAtISO: now,
+      };
       setStore((prev) => ({
         ...prev,
-        nextActions: [
-          {
-            id: createId('na'),
-            ...action,
-            completed: false,
-            createdAtISO: now,
-          },
-          ...prev.nextActions,
-        ],
+        nextActions: [created, ...prev.nextActions],
       }));
+      return created;
     },
     [setStore]
   );
@@ -878,11 +886,18 @@ export function useGtdStore(cloudOwner: CloudOwner | null) {
       timeLabel?: string;
       kind: CalendarItemKind;
       location?: string;
-    }) => {
+      notes?: string;
+    }): CalendarEvent => {
+      const created: CalendarEvent = {
+        id: createId('cal'),
+        ...ev,
+        source: 'local',
+      };
       setStore((prev) => ({
         ...prev,
-        calendar: [{ id: createId('cal'), ...ev }, ...prev.calendar],
+        calendar: [created, ...prev.calendar],
       }));
+      return created;
     },
     [setStore]
   );
@@ -1033,23 +1048,22 @@ export function useGtdStore(cloudOwner: CloudOwner | null) {
 
   // TICKLER (43-FOLDER)
   const addTicklerItem = useCallback(
-    (title: string, targetDateISO: string, notes?: string) => {
+    (title: string, targetDateISO: string, notes?: string): TicklerItem => {
       const todayISO = getLocalTodayISO();
+      const created: TicklerItem = {
+        id: createId('tick'),
+        title: title.trim(),
+        targetDateISO,
+        notes: notes?.trim() || undefined,
+      };
       setStore((prev) => {
         const nextStore: GtdStore = {
           ...prev,
-          tickler: [
-            {
-              id: createId('tick'),
-              title: title.trim(),
-              targetDateISO,
-              notes: notes?.trim() || undefined,
-            },
-            ...prev.tickler,
-          ],
+          tickler: [created, ...prev.tickler],
         };
         return surfaceDueTicklerItems(nextStore, todayISO).store;
       });
+      return created;
     },
     [setStore]
   );
@@ -1373,6 +1387,193 @@ export function useGtdStore(cloudOwner: CloudOwner | null) {
     setStore(surfaced);
   }, [setStore]);
 
+  // GOOGLE CALENDAR & TASKS SYNC HELPERS
+  const linkCalendarEventGoogle = useCallback(
+    (
+      localId: string,
+      googleEventId: string,
+      googleCalendarId: string,
+      links?: { htmlLink?: string; hangoutLink?: string }
+    ) => {
+      setStore((prev) => ({
+        ...prev,
+        calendar: prev.calendar.map((ev) =>
+          ev.id === localId
+            ? {
+                ...ev,
+                googleEventId,
+                googleCalendarId,
+                ...(links?.htmlLink ? { htmlLink: links.htmlLink } : {}),
+                ...(links?.hangoutLink ? { hangoutLink: links.hangoutLink } : {}),
+              }
+            : ev
+        ),
+      }));
+    },
+    [setStore]
+  );
+
+  const applyGoogleCalendarSync = useCallback(
+    (
+      remoteEvents: GoogleCalendarApiEvent[],
+      calendarId: string,
+      windowStartISO: string,
+      windowEndISO: string
+    ) => {
+      const res = mergeGoogleCalendarEvents(
+        storeRef.current.calendar,
+        remoteEvents,
+        calendarId,
+        windowStartISO,
+        windowEndISO
+      );
+      setStore((prev) => ({
+        ...prev,
+        calendar: mergeGoogleCalendarEvents(
+          prev.calendar,
+          remoteEvents,
+          calendarId,
+          windowStartISO,
+          windowEndISO
+        ).calendar,
+      }));
+      return res;
+    },
+    [setStore]
+  );
+
+  const linkTicklerGoogleEvent = useCallback(
+    (localId: string, googleEventId: string, googleCalendarId: string) => {
+      setStore((prev) => ({
+        ...prev,
+        tickler: prev.tickler.map((t) =>
+          t.id === localId ? { ...t, googleEventId, googleCalendarId } : t
+        ),
+      }));
+    },
+    [setStore]
+  );
+
+  const importGoogleTasksToInbox = useCallback(
+    (
+      remoteTasks: GoogleTaskApiItem[],
+      sourceTaskListId: string,
+      previouslyImportedIds: string[]
+    ): { newItems: InboxItem[]; newlyImportedTaskIds: string[] } => {
+      const snapshot = reconcileInboxWithGoogleTasks(
+        storeRef.current.inbox,
+        storeRef.current.nextActions,
+        remoteTasks,
+        sourceTaskListId,
+        previouslyImportedIds
+      );
+      if (snapshot.newItems.length > 0) {
+        setStore((prev) => {
+          const existingIds = new Set(
+            prev.inbox.map((i) => i.googleTaskId).filter(Boolean)
+          );
+          const dedupedNew = snapshot.newItems.filter(
+            (item) => !item.googleTaskId || !existingIds.has(item.googleTaskId)
+          );
+          if (dedupedNew.length === 0) return prev;
+          return {
+            ...prev,
+            inbox: [...dedupedNew, ...prev.inbox],
+          };
+        });
+      }
+      return {
+        newItems: snapshot.newItems,
+        newlyImportedTaskIds: snapshot.newlyImportedTaskIds,
+      };
+    },
+    [setStore]
+  );
+
+  const linkNextActionGoogleTask = useCallback(
+    (
+      localId: string,
+      googleTaskId: string,
+      googleTaskListId: string,
+      googleUpdatedAtISO?: string
+    ) => {
+      setStore((prev) => ({
+        ...prev,
+        nextActions: prev.nextActions.map((a) =>
+          a.id === localId
+            ? {
+                ...a,
+                googleTaskId,
+                googleTaskListId,
+                ...(googleUpdatedAtISO ? { googleUpdatedAtISO } : {}),
+              }
+            : a
+        ),
+      }));
+    },
+    [setStore]
+  );
+
+  const applyNextActionsGoogleSync = useCallback(
+    (
+      plan: NextActionsSyncPlan,
+      targetListId: string,
+      createdRemoteMap: Map<string, { id: string; updated?: string }>,
+      patchedRemoteMap: Map<string, { updated?: string }>
+    ) => {
+      const statusMap = new Map(
+        plan.localStatusUpdates.map((u) => [u.localActionId, u])
+      );
+      setStore((prev) => {
+        const updatedActions = prev.nextActions.map((action) => {
+          const remoteCreated = createdRemoteMap.get(action.id);
+          if (remoteCreated) {
+            return {
+              ...action,
+              googleTaskId: remoteCreated.id,
+              googleTaskListId: targetListId,
+              googleUpdatedAtISO: remoteCreated.updated,
+            };
+          }
+          const remotePatched = patchedRemoteMap.get(action.id);
+          if (remotePatched?.updated) {
+            return {
+              ...action,
+              googleUpdatedAtISO: remotePatched.updated,
+            };
+          }
+          const statusUpdate = statusMap.get(action.id);
+          if (statusUpdate) {
+            return {
+              ...action,
+              completed: statusUpdate.completed,
+              completedAtISO: statusUpdate.completedAtISO,
+              googleUpdatedAtISO:
+                statusUpdate.googleUpdatedAtISO ?? action.googleUpdatedAtISO,
+            };
+          }
+          return action;
+        });
+
+        const existingGoogleIds = new Set(
+          updatedActions.map((a) => a.googleTaskId).filter(Boolean)
+        );
+        const addedRemote = plan.toAddLocal.filter(
+          (a) => !a.googleTaskId || !existingGoogleIds.has(a.googleTaskId)
+        );
+
+        return {
+          ...prev,
+          nextActions:
+            addedRemote.length > 0
+              ? [...addedRemote, ...updatedActions]
+              : updatedActions,
+        };
+      });
+    },
+    [setStore]
+  );
+
   const retrySync = useCallback(() => {
     if (!cloudOwner) return;
     void flushCloudWrite(
@@ -1437,5 +1638,11 @@ export function useGtdStore(cloudOwner: CloudOwner | null) {
     importStoreData,
     resetToFreshEmpty,
     resetToSampleData,
+    linkCalendarEventGoogle,
+    applyGoogleCalendarSync,
+    linkTicklerGoogleEvent,
+    importGoogleTasksToInbox,
+    linkNextActionGoogleTask,
+    applyNextActionsGoogleSync,
   };
 }

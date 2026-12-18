@@ -3,13 +3,16 @@ import {
   Calendar,
   CheckCircle2,
   Clock,
+  ExternalLink,
   Inbox,
   MapPin,
   Phone,
   Plus,
   Trash2,
+  Video,
   Zap,
 } from 'lucide-react';
+import type { GoogleSyncRunState } from '../hooks/useGoogleIntegrations';
 import type {
   CalendarEvent,
   CalendarItemKind,
@@ -29,6 +32,7 @@ import {
 } from '../utils/gtdLogic';
 import { useActionFeedback } from '../hooks/useActionFeedback';
 import { appendDictatedText } from '../utils/voiceLogic';
+import { GoogleSyncActionChip, GoogleSyncAlert } from './GoogleSyncBanner';
 import { VoiceMicButton } from './VoiceControls';
 
 interface TodayViewProps {
@@ -37,16 +41,27 @@ interface TodayViewProps {
   projects: Project[];
   inbox: InboxItem[];
   onToggleActionComplete: (id: string) => void;
-  onAddCalendarEvent: (ev: {
-    title: string;
-    dateISO: string;
-    timeLabel?: string;
-    kind: CalendarItemKind;
-    location?: string;
-  }) => void;
+  onAddCalendarEvent: (
+    ev: {
+      title: string;
+      dateISO: string;
+      timeLabel?: string;
+      kind: CalendarItemKind;
+      location?: string;
+    },
+    alsoAddToGoogle?: boolean
+  ) => void;
   onDeleteCalendarEvent: (id: string) => void;
   onGoToInbox: () => void;
   onStartProcess: () => void;
+  googleConnected: boolean;
+  googleConnecting: boolean;
+  googleCalendarEnabled: boolean;
+  googleSyncState: GoogleSyncRunState;
+  googleSyncError: string | null;
+  googleErrorHelpUrl: string | null;
+  onConnectGoogle: () => void;
+  onSyncGoogleCalendar: () => void;
 }
 
 const TIME_OPTIONS: Array<{ value: TimeEstimate | 'ALL'; label: string }> = [
@@ -74,6 +89,14 @@ export function TodayView({
   onDeleteCalendarEvent,
   onGoToInbox,
   onStartProcess,
+  googleConnected,
+  googleConnecting,
+  googleCalendarEnabled,
+  googleSyncState,
+  googleSyncError,
+  googleErrorHelpUrl,
+  onConnectGoogle,
+  onSyncGoogleCalendar,
 }: TodayViewProps) {
   const todayISO = getLocalTodayISO();
   const [selectedContext, setSelectedContext] = useState<GtdContext | 'ALL'>('ALL');
@@ -88,6 +111,7 @@ export function TodayView({
   const [calTime, setCalTime] = useState('');
   const [calKind, setCalKind] = useState<CalendarItemKind>('appointment');
   const [calLocation, setCalLocation] = useState('');
+  const [alsoPushGoogle, setAlsoPushGoogle] = useState(true);
   const [calError, setCalError] = useState('');
 
   const todayEvents = useMemo(
@@ -100,7 +124,7 @@ export function TodayView({
       calendar
         .filter((ev) => ev.dateISO > todayISO)
         .sort((a, b) => a.dateISO.localeCompare(b.dateISO))
-        .slice(0, 3),
+        .slice(0, 4),
     [calendar, todayISO]
   );
 
@@ -137,13 +161,16 @@ export function TodayView({
       setCalError('Enter an appointment or day-specific event title.');
       return;
     }
-    onAddCalendarEvent({
-      title: calTitle.trim(),
-      dateISO: calDate || todayISO,
-      timeLabel: calTime.trim() || undefined,
-      kind: calKind,
-      location: calLocation.trim() || undefined,
-    });
+    onAddCalendarEvent(
+      {
+        title: calTitle.trim(),
+        dateISO: calDate || todayISO,
+        timeLabel: calTime.trim() || undefined,
+        kind: calKind,
+        location: calLocation.trim() || undefined,
+      },
+      googleConnected && googleCalendarEnabled && alsoPushGoogle
+    );
     setCalTitle('');
     setCalTime('');
     setCalLocation('');
@@ -211,7 +238,7 @@ export function TodayView({
 
       {/* HARD LANDSCAPE CALENDAR */}
       <section aria-labelledby="hard-landscape-heading" className="space-y-4">
-        <div className="flex items-start sm:items-center justify-between gap-3">
+        <div className="flex flex-wrap items-start sm:items-center justify-between gap-3">
           <div className="min-w-0">
             <h2
               id="hard-landscape-heading"
@@ -224,15 +251,36 @@ export function TodayView({
               Time-specific appointments, day-specific actions, and day-specific info.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => setShowAddCal((v) => !v)}
-            className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#0D0D0D] border border-[#262626] text-xs font-medium text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
-          >
-            <Plus className="w-3.5 h-3.5 text-[#FB7185]" aria-hidden="true" />
-            <span>Add Event</span>
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <GoogleSyncActionChip
+              connected={googleConnected}
+              connecting={googleConnecting}
+              enabled={googleCalendarEnabled}
+              syncState={googleSyncState}
+              connectLabel="Connect Google Calendar"
+              syncLabel="Sync Calendar"
+              onConnect={onConnectGoogle}
+              onSync={onSyncGoogleCalendar}
+            />
+            <button
+              type="button"
+              onClick={() => setShowAddCal((v) => !v)}
+              className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#0D0D0D] border border-[#262626] text-xs font-medium text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+            >
+              <Plus className="w-3.5 h-3.5 text-[#FB7185]" aria-hidden="true" />
+              <span>Add Event</span>
+            </button>
+          </div>
         </div>
+
+        <GoogleSyncAlert
+          syncError={googleSyncError}
+          errorHelpUrl={googleErrorHelpUrl}
+          connected={googleConnected}
+          connecting={googleConnecting}
+          onConnect={onConnectGoogle}
+          onRetry={onSyncGoogleCalendar}
+        />
 
         {showAddCal && (
           <form
@@ -326,6 +374,17 @@ export function TodayView({
                 />
               </div>
             </div>
+            {googleConnected && googleCalendarEnabled && (
+              <label className="flex items-center gap-2 text-xs text-[#A3A3A3] cursor-pointer pt-1">
+                <input
+                  type="checkbox"
+                  checked={alsoPushGoogle}
+                  onChange={(e) => setAlsoPushGoogle(e.target.checked)}
+                  className="rounded border-[#262626] bg-[#0D0D0D] accent-[#FB7185]"
+                />
+                <span>Also add to Google Calendar</span>
+              </label>
+            )}
             <div className="flex items-center justify-end gap-2 pt-1">
               <button
                 type="button"
@@ -369,12 +428,45 @@ export function TodayView({
                       <span className="text-sm font-medium text-[#F5F5F5]">
                         {ev.title}
                       </span>
+                      {ev.googleEventId && (
+                        <span className="text-[11px] font-medium text-[#38BDF8] shrink-0">
+                          Google Calendar
+                        </span>
+                      )}
                     </div>
-                    {ev.location && (
-                      <p className="text-xs text-[#A3A3A3] mt-1 flex items-center gap-1">
-                        <MapPin className="w-3 h-3" aria-hidden="true" />
-                        <span>{ev.location}</span>
-                      </p>
+                    {(ev.location || ev.hangoutLink || ev.htmlLink) && (
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#A3A3A3] mt-1">
+                        {ev.location && (
+                          <span className="flex items-center gap-1">
+                            <MapPin className="w-3 h-3" aria-hidden="true" />
+                            <span>{ev.location}</span>
+                          </span>
+                        )}
+                        {ev.hangoutLink && (
+                          <a
+                            href={ev.hangoutLink}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            data-action-hover="link"
+                            className="inline-flex items-center gap-1 text-[#34D399] hover:underline"
+                          >
+                            <Video className="w-3 h-3" aria-hidden="true" />
+                            <span>Join Meet</span>
+                          </a>
+                        )}
+                        {ev.htmlLink && (
+                          <a
+                            href={ev.htmlLink}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            data-action-hover="link"
+                            className="inline-flex items-center gap-1 text-[#38BDF8] hover:underline"
+                          >
+                            <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                            <span>Open</span>
+                          </a>
+                        )}
+                      </div>
                     )}
                   </div>
                   <button

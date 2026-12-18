@@ -51,7 +51,8 @@ interface ProcessWizardProps {
     title: string,
     targetDateISO: string,
     notes?: string,
-    keepVoiceNote?: boolean
+    keepVoiceNote?: boolean,
+    alsoAddCalendar?: boolean
   ) => void;
   onReference: (
     inboxId: string,
@@ -76,8 +77,10 @@ interface ProcessWizardProps {
   ) => void;
   onDeferCalendar: (
     inboxId: string,
-    ev: { title: string; dateISO: string; timeLabel?: string; kind: CalendarItemKind }
+    ev: { title: string; dateISO: string; timeLabel?: string; kind: CalendarItemKind },
+    alsoAddToGoogle?: boolean
   ) => void;
+  googleCalendarConnected?: boolean;
   onDeferNextAction: (
     inboxId: string,
     action: {
@@ -132,6 +135,7 @@ export function ProcessWizard({
   onDeferCalendar,
   onDeferNextAction,
   onCreateProject,
+  googleCalendarConnected = false,
 }: ProcessWizardProps) {
   const currentItem = inbox[0];
   const todayISO = getLocalTodayISO();
@@ -178,6 +182,8 @@ export function ProcessWizard({
   const [agendaPerson, setAgendaPerson] = useState('');
   const [keepVoiceAudio, setKeepVoiceAudio] = useState(true);
   const [keepActionVoiceAudio, setKeepActionVoiceAudio] = useState(false);
+  const [ticklerAddCalendar, setTicklerAddCalendar] = useState(false);
+  const [deferAlsoGoogleCal, setDeferAlsoGoogleCal] = useState(true);
 
   const [formError, setFormError] = useState('');
 
@@ -210,6 +216,8 @@ export function ProcessWizard({
     setAgendaPerson('');
     setKeepVoiceAudio(true);
     setKeepActionVoiceAudio(false);
+    setTicklerAddCalendar(false);
+    setDeferAlsoGoogleCal(true);
     setFormError('');
   }, [open, currentItem?.id]);
 
@@ -571,6 +579,17 @@ export function ProcessWizard({
                       <span>Keep attached voice audio clip</span>
                     </label>
                   )}
+                  {googleCalendarConnected && (
+                    <label className="flex items-center gap-2 text-xs text-[#A3A3A3] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={ticklerAddCalendar}
+                        onChange={(e) => setTicklerAddCalendar(e.target.checked)}
+                        className="rounded border-[#262626] bg-[#0D0D0D] accent-[#FBBF24]"
+                      />
+                      <span>Also add all-day reminder on Google Calendar</span>
+                    </label>
+                  )}
                   <button
                     type="button"
                     onClick={() => {
@@ -583,7 +602,8 @@ export function ProcessWizard({
                         currentItem.text,
                         ticklerDate,
                         currentItem.notes,
-                        keepVoiceAudio
+                        keepVoiceAudio,
+                        googleCalendarConnected && ticklerAddCalendar
                       );
                     }}
                     className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-[#FBBF24] text-[#000000] text-sm font-semibold hover:bg-[#FBBF24]/90"
@@ -1250,15 +1270,30 @@ export function ProcessWizard({
                       <option value="day-info">Day-specific info</option>
                     </select>
                   </div>
+                  {googleCalendarConnected && (
+                    <label className="flex items-center gap-2 text-xs text-[#A3A3A3] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={deferAlsoGoogleCal}
+                        onChange={(e) => setDeferAlsoGoogleCal(e.target.checked)}
+                        className="rounded border-[#262626] bg-[#0D0D0D] accent-[#FB7185]"
+                      />
+                      <span>Also add to Google Calendar</span>
+                    </label>
+                  )}
                   <button
                     type="button"
                     onClick={() =>
-                      onDeferCalendar(currentItem.id, {
-                        title: actionTitle.trim(),
-                        dateISO: calDate || todayISO,
-                        timeLabel: calTime.trim() || undefined,
-                        kind: calKind,
-                      })
+                      onDeferCalendar(
+                        currentItem.id,
+                        {
+                          title: actionTitle.trim(),
+                          dateISO: calDate || todayISO,
+                          timeLabel: calTime.trim() || undefined,
+                          kind: calKind,
+                        },
+                        googleCalendarConnected && deferAlsoGoogleCal
+                      )
                     }
                     className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-[#FB7185] text-[#000000] text-sm font-semibold hover:bg-[#FB7185]/90 inline-flex items-center justify-center gap-2"
                   >

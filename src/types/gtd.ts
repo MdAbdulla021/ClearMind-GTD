@@ -41,6 +41,9 @@ export interface InboxItem {
   createdAtISO: string;
   fromTickler?: boolean;
   ticklerDateISO?: string;
+  source?: 'local' | 'google-tasks';
+  googleTaskId?: string;
+  googleTaskListId?: string;
 }
 
 export interface NextAction {
@@ -59,6 +62,9 @@ export interface NextAction {
   completed: boolean;
   completedAtISO?: string;
   createdAtISO: string;
+  googleTaskId?: string;
+  googleTaskListId?: string;
+  googleUpdatedAtISO?: string;
 }
 
 export interface NaturalPlan {
@@ -91,6 +97,11 @@ export interface CalendarEvent {
   kind: CalendarItemKind;
   location?: string;
   notes?: string;
+  source?: 'local' | 'google-calendar';
+  googleEventId?: string;
+  googleCalendarId?: string;
+  htmlLink?: string;
+  hangoutLink?: string;
 }
 
 export interface WaitingForItem {
@@ -129,6 +140,8 @@ export interface TicklerItem {
   voiceNote?: VoiceNoteMeta;
   targetDateISO: string; // YYYY-MM-DD
   surfacedOnISO?: string;
+  googleEventId?: string;
+  googleCalendarId?: string;
 }
 
 export interface ReferenceNote {

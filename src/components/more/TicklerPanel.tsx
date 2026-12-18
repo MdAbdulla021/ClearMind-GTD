@@ -7,8 +7,14 @@ import { VoiceNotePlayer } from '../VoiceControls';
 
 interface TicklerPanelProps {
   items: TicklerItem[];
-  onAdd: (title: string, targetDateISO: string, notes?: string) => void;
+  onAdd: (
+    title: string,
+    targetDateISO: string,
+    notes?: string,
+    alsoAddCalendar?: boolean
+  ) => void;
   onDelete: (id: string) => void;
+  googleCalendarConnected?: boolean;
 }
 
 const MONTHS = [
@@ -26,11 +32,17 @@ const MONTHS = [
   'Dec',
 ];
 
-export function TicklerPanel({ items, onAdd, onDelete }: TicklerPanelProps) {
+export function TicklerPanel({
+  items,
+  onAdd,
+  onDelete,
+  googleCalendarConnected = false,
+}: TicklerPanelProps) {
   const todayISO = getLocalTodayISO();
   const [title, setTitle] = useState('');
   const [targetDate, setTargetDate] = useState(() => addDaysToISO(todayISO, 7));
   const [notes, setNotes] = useState('');
+  const [alsoCalendar, setAlsoCalendar] = useState(false);
   const [error, setError] = useState('');
   const [selectedFolderFilter, setSelectedFolderFilter] = useState<string | null>(
     null
@@ -95,9 +107,15 @@ export function TicklerPanel({ items, onAdd, onDelete }: TicklerPanelProps) {
       setError('Enter a reminder title and choose a future date.');
       return;
     }
-    onAdd(title, targetDate, notes);
+    onAdd(
+      title,
+      targetDate,
+      notes,
+      googleCalendarConnected && alsoCalendar
+    );
     setTitle('');
     setNotes('');
+    setAlsoCalendar(false);
     setError('');
   };
 
@@ -164,6 +182,17 @@ export function TicklerPanel({ items, onAdd, onDelete }: TicklerPanelProps) {
             <span>File in Tickler</span>
           </button>
         </div>
+        {googleCalendarConnected && (
+          <label className="flex items-center gap-2 text-xs text-[#A3A3A3] cursor-pointer">
+            <input
+              type="checkbox"
+              checked={alsoCalendar}
+              onChange={(e) => setAlsoCalendar(e.target.checked)}
+              className="rounded border-[#262626] bg-[#0D0D0D] accent-[#FBBF24]"
+            />
+            <span>Also add all-day reminder on Google Calendar</span>
+          </label>
+        )}
         {error && (
           <p className="text-xs text-[#FB7185]" role="alert">
             {error}
@@ -291,6 +320,11 @@ export function TicklerPanel({ items, onAdd, onDelete }: TicklerPanelProps) {
                       <span className="text-sm font-medium text-[#F5F5F5]">
                         {item.title}
                       </span>
+                      {item.googleEventId && (
+                        <span className="text-[11px] font-medium text-[#38BDF8] shrink-0">
+                          Google Calendar
+                        </span>
+                      )}
                     </div>
                     {item.notes && (
                       <p className="text-xs text-[#A3A3A3] mt-1">{item.notes}</p>

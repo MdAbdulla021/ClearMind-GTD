@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Cloud, Lock, ShieldAlert } from 'lucide-react';
+import { Cloud, ShieldAlert } from 'lucide-react';
 
 interface AuthGateScreenProps {
   onSignIn: () => Promise<void>;
@@ -27,9 +27,11 @@ export function AuthGateScreen({
     <div className="min-h-screen bg-[#000000] text-[#F5F5F5] flex items-center justify-center p-4">
       <div className="w-full max-w-sm rounded-2xl bg-[#0D0D0D] border border-[#262626] p-6 space-y-6 shadow-2xl">
         <div className="flex flex-col items-center text-center space-y-3">
-          <div className="w-12 h-12 rounded-2xl bg-[#181818] border border-[#262626] flex items-center justify-center">
-            <Lock className="w-5 h-5 text-[#E5E5E5]" aria-hidden="true" />
-          </div>
+          <img
+            src="/favicon.ico"
+            alt="ClearMind GTD"
+            className="w-12 h-12 rounded-2xl object-cover border border-[#262626]"
+          />
           <div>
             <h1 className="text-xl font-semibold tracking-tight text-[#F5F5F5]">
               ClearMind GTD

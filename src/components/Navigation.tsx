@@ -50,9 +50,16 @@ export function DesktopSidebar({
   return (
     <aside className="hidden md:flex md:w-64 md:flex-col md:fixed md:inset-y-0 bg-[#0D0D0D] border-r border-[#262626]">
       <div className="flex items-center justify-between px-6 py-5 border-b border-[#262626]">
-        <span className="text-lg font-semibold tracking-tight text-[#F5F5F5] whitespace-nowrap">
-          ClearMind GTD
-        </span>
+        <div className="flex items-center gap-2.5 min-w-0">
+          <img
+            src="/favicon.ico"
+            alt="ClearMind GTD"
+            className="w-7 h-7 rounded-lg object-cover shrink-0 border border-[#262626]"
+          />
+          <span className="text-lg font-semibold tracking-tight text-[#F5F5F5] whitespace-nowrap">
+            ClearMind GTD
+          </span>
+        </div>
         {lockEnabled && onLockNow && (
           <button
             type="button"

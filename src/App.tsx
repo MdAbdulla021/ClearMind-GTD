@@ -282,7 +282,12 @@ export default function App() {
   if (!authReady) {
     return (
       <div className="min-h-screen bg-[#000000] text-[#F5F5F5] flex items-center justify-center p-4">
-        <div className="text-center space-y-2">
+        <div className="text-center space-y-2.5">
+          <img
+            src="/favicon.ico"
+            alt="ClearMind GTD"
+            className="w-12 h-12 rounded-2xl object-cover mx-auto border border-[#262626]"
+          />
           <p className="text-sm font-medium text-[#F5F5F5]">ClearMind GTD</p>
           <p className="text-xs text-[#A3A3A3]">Verifying private session...</p>
         </div>

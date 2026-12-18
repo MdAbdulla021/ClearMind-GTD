@@ -38,6 +38,11 @@ export function TopSyncBar({
     <header className="sticky top-0 z-20 bg-[#000000]/90 backdrop-blur-md border-b border-[#262626]">
       <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 h-12 flex items-center justify-between gap-3">
         <div className="flex items-center gap-2 min-w-0">
+          <img
+            src="/favicon.ico"
+            alt="ClearMind GTD"
+            className="md:hidden w-6 h-6 rounded-md object-cover shrink-0 border border-[#262626]"
+          />
           <span className="md:hidden text-sm font-semibold tracking-tight text-[#F5F5F5] whitespace-nowrap">
             ClearMind GTD
           </span>

@@ -1,10 +1,21 @@
 import {
   GoogleAuthProvider,
+  browserLocalPersistence,
   reauthenticateWithPopup,
   reauthenticateWithRedirect,
+  setPersistence,
   signInWithPopup,
+  signInWithRedirect,
 } from 'firebase/auth';
 import { auth, firebaseProjectId } from '../firebase';
+import {
+  extractAuthErrorCode,
+  formatGoogleIntegrationConnectionError,
+  isAuthDbTimeoutError,
+  isEmbeddedIframe,
+  isMobileAuthEnvironment,
+  markPendingGoogleRedirect,
+} from './authErrors';
 import type {
   CreateGoogleCalendarEventPayload,
   GoogleCalendarApiEvent,
@@ -207,17 +218,33 @@ function buildScopedGoogleProvider(loginHint?: string): GoogleAuthProvider {
 
 /**
  * Acquires a Google OAuth2 bearer token with Calendar + Tasks scopes using
- * Firebase Auth's existing authorized domain/redirect handler.
+ * Firebase Auth's existing authorized domain/redirect handler, recovering cleanly
+ * from IndexedDB timeouts (`DB_TIMEOUT`) and mobile popup blocks.
  */
 export async function connectGoogleCalendarAndTasks(
   uid: string,
   email?: string
 ): Promise<GoogleTokenSession | null> {
   const provider = buildScopedGoogleProvider(email);
+  const runScopedPopup = () =>
+    auth.currentUser
+      ? reauthenticateWithPopup(auth.currentUser, provider)
+      : signInWithPopup(auth, provider);
+
   try {
-    const result = auth.currentUser
-      ? await reauthenticateWithPopup(auth.currentUser, provider)
-      : await signInWithPopup(auth, provider);
+    let result;
+    try {
+      result = await runScopedPopup();
+    } catch (firstErr: unknown) {
+      const firstCode = extractAuthErrorCode(firstErr);
+      if (isAuthDbTimeoutError(firstErr) || firstCode === 'auth/internal-error') {
+        await setPersistence(auth, browserLocalPersistence).catch(() => {});
+        result = await runScopedPopup();
+      } else {
+        throw firstErr;
+      }
+    }
+
     const cred = GoogleAuthProvider.credentialFromResult(result);
     if (!cred?.accessToken) {
       throw new GoogleIntegrationError(
@@ -232,72 +259,44 @@ export async function connectGoogleCalendarAndTasks(
     });
   } catch (err: unknown) {
     if (err instanceof GoogleIntegrationError) throw err;
-    const code =
-      typeof err === 'object' && err && 'code' in err
-        ? String((err as { code?: unknown }).code)
-        : '';
 
-    if (
-      code === 'auth/popup-closed-by-user' ||
-      code === 'auth/cancelled-popup-request'
-    ) {
-      return null;
-    }
+    const code = extractAuthErrorCode(err);
+    const inIframe = isEmbeddedIframe();
+    const isMobile = isMobileAuthEnvironment();
 
-    if (code === 'auth/user-mismatch') {
-      throw new GoogleIntegrationError(
-        `Please select the same Google account (${email || 'currently signed in'}) to connect Calendar and Tasks.`,
-        'USER_MISMATCH'
-      );
-    }
-
-    const isMobile =
-      typeof window !== 'undefined' &&
-      (window.innerWidth < 768 ||
-        /Android|iPhone|iPad|iPod/i.test(navigator.userAgent));
-    let inIframe = false;
-    if (typeof window !== 'undefined') {
-      try {
-        inIframe = window.self !== window.top;
-      } catch {
-        inIframe = true;
-      }
-    }
     if (
       !inIframe &&
       isMobile &&
-      auth.currentUser &&
       (code === 'auth/popup-blocked' ||
-        code === 'auth/operation-not-supported-in-this-environment')
+        code === 'auth/operation-not-supported-in-this-environment' ||
+        isAuthDbTimeoutError(err) ||
+        code === 'auth/internal-error')
     ) {
-      await reauthenticateWithRedirect(auth.currentUser, provider);
+      markPendingGoogleRedirect();
+      if (auth.currentUser) {
+        await reauthenticateWithRedirect(auth.currentUser, provider);
+      } else {
+        await signInWithRedirect(auth, provider);
+      }
       return null;
     }
 
-    if (code === 'auth/popup-blocked') {
-      throw new GoogleIntegrationError(
-        'Browser blocked the Google permission popup. Allow popups for this site and click Connect again.',
-        'POPUP_BLOCKED'
-      );
+    const formatted = formatGoogleIntegrationConnectionError(err, {
+      email,
+      inIframe,
+    });
+    if (formatted.isCancelled) {
+      return null;
     }
-
-    const rawMsg =
-      err instanceof Error ? err.message : 'Failed to connect Google services.';
-    const lowerMsg = rawMsg.toLowerCase();
-    if (
-      lowerMsg.includes('access_denied') ||
-      lowerMsg.includes('verification process') ||
-      lowerMsg.includes('developer-approved testers')
-    ) {
+    if (formatted.useConsentHelpUrl) {
       const urls = getGoogleApiConsoleUrls();
       throw new GoogleIntegrationError(
-        `Google blocked Calendar/Tasks access because this project's OAuth consent screen is still in Testing mode for "${email || 'your account'}". Add your email under Test Users (or publish the app) in Google Cloud Console.`,
-        'API_ERROR',
+        formatted.message,
+        formatted.code,
         urls.consentScreenUrl
       );
     }
-
-    throw new GoogleIntegrationError(rawMsg, 'API_ERROR');
+    throw new GoogleIntegrationError(formatted.message, formatted.code);
   }
 }
 

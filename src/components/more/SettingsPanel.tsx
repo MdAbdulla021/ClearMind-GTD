@@ -595,7 +595,7 @@ export function SettingsPanel({
               <span className="font-mono text-[#F5F5F5]">
                 {getGoogleApiConsoleUrls().projectId}
               </span>
-              ) and your OAuth consent screen allows Calendar &amp; Tasks scopes:
+              ) and your OAuth consent screen allows Calendar &amp; Tasks scopes (set Publishing status to <strong className="text-[#F5F5F5]">In production</strong> or list external testers under Test Users so other people can connect their Google accounts):
             </p>
             <div className="flex flex-wrap gap-x-4 gap-y-1 pt-0.5">
               <a

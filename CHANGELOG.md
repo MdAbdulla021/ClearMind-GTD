@@ -5,6 +5,7 @@ All notable changes to **ClearMind GTD** are documented in this file.
 ## [1.2.0] - 2026-12-18
 
 ### Fixed
+- **Mobile Google Auth `DB_TIMEOUT` Fix:** Switched Firebase Auth persistence order (`browserLocalPersistence` before `indexedDBLocalPersistence`) in `firebase.ts`, added automatic `browserLocalPersistence` retry + mobile redirect fallback with return-state tracking (`authErrors.ts`, `googleApi.ts`, `App.tsx`), and surfaced clear Testing-mode OAuth consent guidance
 - **Vite Development WebSocket Routing:** Attached Vite middleware WebSocket transport directly to the shared Express `http.Server` on port `3000` (`server.ts`), eliminating unreachable `:24678` WebSocket errors behind Cloud Run / HTTPS proxies
 - **Live Demo Mode & OAuth Guardrails:** Stopped unauthenticated top-level Firestore `getDocFromServer` checks (`firebase.ts`) and eager `getRedirectResult` calls (`App.tsx`) during Guest Demo sessions, and added an inline confirmation modal before initiating Google OAuth from Demo Mode
 - **AI Clarify Assist Reliability:** Fixed payload (`activeProjects`) and response unwrapping (`{ suggestion }`) between `ProcessWizard.tsx` and `/api/clarify`, added a `6.5s`/`8s` request timeout with clean offline/unconfigured fallback suggestions, and fixed a hook-order issue in `ProcessWizard.tsx`

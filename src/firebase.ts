@@ -1,5 +1,14 @@
 import { initializeApp } from 'firebase/app';
-import { GoogleAuthProvider, getAuth } from 'firebase/auth';
+import {
+  GoogleAuthProvider,
+  browserLocalPersistence,
+  browserPopupRedirectResolver,
+  browserSessionPersistence,
+  getAuth,
+  indexedDBLocalPersistence,
+  initializeAuth,
+  type Auth,
+} from 'firebase/auth';
 import {
   getFirestore,
   initializeFirestore,
@@ -92,7 +101,24 @@ function createFirestoreInstance(): Firestore {
 }
 
 export const db = createFirestoreInstance();
-export const auth = getAuth(app);
+
+function createAuthInstance(): Auth {
+  try {
+    return initializeAuth(app, {
+      popupRedirectResolver: browserPopupRedirectResolver,
+      // Prefer synchronous localStorage so Android/PWA IndexedDB contention never triggers DB_TIMEOUT.
+      persistence: [
+        browserLocalPersistence,
+        indexedDBLocalPersistence,
+        browserSessionPersistence,
+      ],
+    });
+  } catch {
+    return getAuth(app);
+  }
+}
+
+export const auth = createAuthInstance();
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 

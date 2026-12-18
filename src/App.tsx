@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   GoogleAuthProvider,
+  browserLocalPersistence,
   getRedirectResult,
   onAuthStateChanged,
+  setPersistence,
   signInWithPopup,
   signInWithRedirect,
   signOut,
@@ -40,9 +42,13 @@ import type {
   TimeEstimate,
 } from './types/gtd';
 import {
+  consumePendingGoogleRedirect,
+  extractAuthErrorCode,
   formatGoogleAuthError,
+  isAuthDbTimeoutError,
   isEmbeddedIframe,
   isMobileAuthEnvironment,
+  markPendingGoogleRedirect,
   resolveAuthUserEmail,
 } from './utils/authErrors';
 import { isAllowedOwnerUser } from './utils/firestoreSync';
@@ -89,7 +95,6 @@ import {
 } from './utils/privacyLock';
 
 const GUEST_MODE_SESSION_KEY = 'clearmind_guest_mode_v1';
-const PENDING_REDIRECT_KEY = 'clearmind_pending_google_redirect_v1';
 
 function readInitialGuestMode(): boolean {
   if (typeof window === 'undefined') return false;
@@ -113,18 +118,7 @@ export default function App() {
   const [redirectTokenNonce, setRedirectTokenNonce] = useState(0);
 
   useEffect(() => {
-    let shouldCheckRedirect = false;
-    try {
-      shouldCheckRedirect =
-        window.sessionStorage.getItem(PENDING_REDIRECT_KEY) === '1';
-      if (shouldCheckRedirect) {
-        window.sessionStorage.removeItem(PENDING_REDIRECT_KEY);
-      }
-    } catch {
-      shouldCheckRedirect = false;
-    }
-
-    if (shouldCheckRedirect) {
+    if (consumePendingGoogleRedirect()) {
       void getRedirectResult(auth)
         .then((result) => {
           if (result?.user) {
@@ -485,7 +479,18 @@ export default function App() {
     setSuggestedLocalhostUrl(undefined);
 
     try {
-      const result = await signInWithPopup(auth, googleProvider);
+      let result;
+      try {
+        result = await signInWithPopup(auth, googleProvider);
+      } catch (firstError: unknown) {
+        const firstCode = extractAuthErrorCode(firstError);
+        if (isAuthDbTimeoutError(firstError) || firstCode === 'auth/internal-error') {
+          await setPersistence(auth, browserLocalPersistence).catch(() => {});
+          result = await signInWithPopup(auth, googleProvider);
+        } else {
+          throw firstError;
+        }
+      }
       const user = result.user;
       const email = resolveAuthUserEmail(user);
       if (!isAllowedOwnerUser(email, user.emailVerified)) {
@@ -506,6 +511,7 @@ export default function App() {
         formatted.suggestRedirect
       ) {
         try {
+          markPendingGoogleRedirect();
           await signInWithRedirect(auth, googleProvider);
           return;
         } catch (redirectError: unknown) {
@@ -533,11 +539,7 @@ export default function App() {
     }
     setAuthError(null);
     try {
-      try {
-        window.sessionStorage.setItem(PENDING_REDIRECT_KEY, '1');
-      } catch {
-        // Ignore storage errors in restricted contexts.
-      }
+      markPendingGoogleRedirect();
       await signInWithRedirect(auth, googleProvider);
     } catch (error: unknown) {
       const formatted = formatGoogleAuthError(error);

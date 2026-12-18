@@ -3,6 +3,8 @@ import { describe, it } from 'node:test';
 import {
   extractAuthErrorCode,
   formatGoogleAuthError,
+  formatGoogleIntegrationConnectionError,
+  isAuthDbTimeoutError,
   resolveAuthUserEmail,
 } from './authErrors.ts';
 
@@ -80,5 +82,33 @@ describe('authErrors helpers', () => {
 
     const netErr = formatGoogleAuthError({ code: 'auth/network-request-failed' });
     assert.match(netErr.message, /internet connection/i);
+  });
+
+  it('detects DB_TIMEOUT and internal-error cleanly and suggests redirect at top-level', () => {
+    const dbErr = new Error(
+      'Firebase: An internal AuthError has occurred: DB_TIMEOUT (auth/internal-error).'
+    );
+    assert.equal(isAuthDbTimeoutError(dbErr), true);
+
+    const top = formatGoogleAuthError(dbErr, { inIframe: false });
+    assert.equal(top.suggestRedirect, true);
+    assert.match(top.message, /timed out/i);
+
+    const framed = formatGoogleAuthError(dbErr, { inIframe: true });
+    assert.equal(framed.suggestRedirect, false);
+
+    const connDb = formatGoogleIntegrationConnectionError(dbErr, {
+      email: 'friend@example.com',
+      inIframe: false,
+    });
+    assert.equal(connDb.code, 'API_ERROR');
+    assert.match(connDb.message, /Reconnect Google/i);
+
+    const testingBlocked = formatGoogleIntegrationConnectionError(
+      new Error('Error 403: access_denied - developer-approved testers'),
+      { email: 'friend@example.com' }
+    );
+    assert.equal(testingBlocked.useConsentHelpUrl, true);
+    assert.match(testingBlocked.message, /Testing mode/i);
   });
 });

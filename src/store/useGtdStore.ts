@@ -60,6 +60,7 @@ function getStoreStorageKey(uid: string): string {
 export interface CloudOwner {
   uid: string;
   email: string;
+  isGuest?: boolean;
 }
 
 function loadStoreForOwner(uid?: string): GtdStore {
@@ -122,6 +123,7 @@ export function useGtdStore(cloudOwner: CloudOwner | null) {
       owner: CloudOwner,
       forceCreate = false
     ) => {
+      if (owner.isGuest) return;
       const docPath = `users/${owner.uid}/gtd/state`;
       const docRef = doc(db, 'users', owner.uid, 'gtd', 'state');
       const clamped = clampStoreForFirestore(targetStore);
@@ -237,6 +239,13 @@ export function useGtdStore(cloudOwner: CloudOwner | null) {
     storeRef.current = initialOwnerStore;
     setStoreRaw(initialOwnerStore);
 
+    if (cloudOwner.isGuest) {
+      setHasPendingWrites(false);
+      setIsSaving(false);
+      setSyncError(null);
+      return;
+    }
+
     const docPath = `users/${cloudOwner.uid}/gtd/state`;
     const docRef = doc(db, 'users', cloudOwner.uid, 'gtd', 'state');
 
@@ -295,7 +304,7 @@ export function useGtdStore(cloudOwner: CloudOwner | null) {
 
   // Debounced cloud sync whenever local mutations happen
   useEffect(() => {
-    if (!cloudOwner) return;
+    if (!cloudOwner || cloudOwner.isGuest) return;
     if (skipNextWriteRef.current) {
       skipNextWriteRef.current = false;
       return;
@@ -326,7 +335,7 @@ export function useGtdStore(cloudOwner: CloudOwner | null) {
 
   // Flush pending local changes immediately if user backgrounds/closes tab
   useEffect(() => {
-    if (!cloudOwner) return;
+    if (!cloudOwner || cloudOwner.isGuest) return;
     const flushIfNeeded = () => {
       if (
         writeTimerRef.current !== null &&
@@ -386,7 +395,7 @@ export function useGtdStore(cloudOwner: CloudOwner | null) {
   const syncStatus = useMemo(
     () =>
       computeSyncStatusBadge({
-        cloudEnabled: Boolean(cloudOwner),
+        cloudEnabled: Boolean(cloudOwner && !cloudOwner.isGuest),
         online,
         hasPendingWrites,
         isSaving,

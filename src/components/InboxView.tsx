@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Inbox as InboxIcon,
   Plus,
+  Share2,
   Trash2,
   X,
 } from 'lucide-react';
@@ -41,6 +42,7 @@ interface InboxViewProps {
   googleErrorHelpUrl: string | null;
   onConnectGoogle: () => void;
   onSyncGoogleTasks: () => void;
+  onShareInboxZero?: () => void;
 }
 
 export function InboxView({
@@ -61,6 +63,7 @@ export function InboxView({
   googleErrorHelpUrl,
   onConnectGoogle,
   onSyncGoogleTasks,
+  onShareInboxZero,
 }: InboxViewProps) {
   const [quickText, setQuickText] = useState('');
   const [quickError, setQuickError] = useState('');
@@ -268,11 +271,21 @@ export function InboxView({
           <p className="text-sm text-[#A3A3A3] max-w-md mx-auto">
             Your Inbox is completely clear. Run a quick Mind Sweep if anything is still lingering in the back of your head.
           </p>
-          <div className="pt-1">
+          <div className="pt-1 flex flex-wrap items-center justify-center gap-2.5">
+            {onShareInboxZero && (
+              <button
+                type="button"
+                onClick={onShareInboxZero}
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-[#34D399]/15 border border-[#34D399]/40 text-xs font-semibold text-[#34D399] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 hover:text-[#F5F5F5] inline-flex items-center gap-2 transition-colors whitespace-nowrap"
+              >
+                <Share2 className="w-4 h-4" aria-hidden="true" />
+                <span>Share Inbox Zero</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={onOpenMindSweep}
-              className="min-h-[44px] px-4 py-2 rounded-xl bg-[#181818] border border-[#262626] text-xs font-medium text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 transition-colors"
+              className="min-h-[44px] px-4 py-2 rounded-xl bg-[#181818] border border-[#262626] text-xs font-medium text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 transition-colors whitespace-nowrap"
             >
               Launch Mind-Sweep Triggers
             </button>

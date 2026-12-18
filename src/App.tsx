@@ -20,11 +20,14 @@ import { NextActionsView } from './components/NextActionsView';
 import { ProcessWizard } from './components/ProcessWizard';
 import { ProjectsView } from './components/ProjectsView';
 import { QuickCaptureModal } from './components/QuickCaptureModal';
+import { ShareModal } from './components/ShareModal';
 import { TodayView } from './components/TodayView';
 import { TopSyncBar } from './components/TopSyncBar';
+import { WEEKLY_REVIEW_STEPS } from './data/gtdConstants';
 import { auth, googleProvider, isFirebaseConfigured } from './firebase';
 import { useGoogleIntegrations } from './hooks/useGoogleIntegrations';
 import { useGtdStore, type CloudOwner } from './store/useGtdStore';
+import type { ShareKind, ShareStats } from './utils/shareVirality';
 import type {
   CalendarItemKind,
   EnergyLevel,
@@ -66,9 +69,22 @@ import {
   type LockConfig,
 } from './utils/privacyLock';
 
+const GUEST_MODE_SESSION_KEY = 'clearmind_guest_mode_v1';
+
+function readInitialGuestMode(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.sessionStorage.getItem(GUEST_MODE_SESSION_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
 export default function App() {
   const [authReady, setAuthReady] = useState(false);
   const [cloudOwner, setCloudOwner] = useState<CloudOwner | null>(null);
+  const [guestMode, setGuestMode] = useState<boolean>(readInitialGuestMode);
+  const [shareKind, setShareKind] = useState<ShareKind | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
   const [canUseRedirectFallback, setCanUseRedirectFallback] = useState(false);
   const [suggestedLocalhostUrl, setSuggestedLocalhostUrl] = useState<string | undefined>(
@@ -121,6 +137,12 @@ export default function App() {
       setAuthError(null);
       setCanUseRedirectFallback(false);
       setSuggestedLocalhostUrl(undefined);
+      try {
+        window.sessionStorage.removeItem(GUEST_MODE_SESSION_KEY);
+      } catch {
+        // Ignore storage errors in restricted contexts.
+      }
+      setGuestMode(false);
       setCloudOwner({
         uid: user.uid,
         email,
@@ -131,22 +153,44 @@ export default function App() {
     return unsubscribe;
   }, []);
 
-  const gtd = useGtdStore(cloudOwner);
+  const activeOwner = useMemo<CloudOwner | null>(() => {
+    if (cloudOwner) return cloudOwner;
+    if (guestMode) {
+      return {
+        uid: 'guest_local',
+        email: 'Local Demo (this device)',
+        isGuest: true,
+      };
+    }
+    return null;
+  }, [cloudOwner, guestMode]);
+
+  const gtd = useGtdStore(activeOwner);
   const { store, syncStatus, syncError, retrySync } = gtd;
+
+  const shareStats = useMemo<ShareStats>(
+    () => ({
+      completedActions: store.nextActions.filter((a) => a.completed).length,
+      activeProjects: store.projects.filter((p) => p.status === 'active').length,
+      reviewStepsCompleted: store.weeklyReview.completedStepIds.length,
+      totalReviewSteps: WEEKLY_REVIEW_STEPS.length,
+    }),
+    [store.nextActions, store.projects, store.weeklyReview.completedStepIds.length]
+  );
 
   const [lockConfig, setLockConfig] = useState<LockConfig | null>(null);
   const [unlocked, setUnlocked] = useState<boolean>(true);
 
   useEffect(() => {
-    if (!cloudOwner) {
+    if (!activeOwner) {
       setLockConfig(null);
       setUnlocked(true);
       return;
     }
-    const cfg = loadLockConfig(cloudOwner.uid);
+    const cfg = loadLockConfig(activeOwner.uid);
     setLockConfig(cfg);
-    setUnlocked(cfg?.enabled ? isSessionUnlocked(cloudOwner.uid) : true);
-  }, [cloudOwner]);
+    setUnlocked(cfg?.enabled ? isSessionUnlocked(activeOwner.uid) : true);
+  }, [activeOwner]);
 
   const [nav, setNav] = useState<AppNavSnapshot>(INITIAL_NAV_SNAPSHOT);
   const [captureVoiceMode, setCaptureVoiceMode] = useState(false);
@@ -156,11 +200,11 @@ export default function App() {
   navRef.current = nav;
 
   const isLocked = Boolean(lockConfig?.enabled && !unlocked);
-  const workspaceActive = Boolean(cloudOwner && !isLocked);
+  const workspaceActive = Boolean(activeOwner && !isLocked);
 
   const google = useGoogleIntegrations({
     cloudOwner,
-    workspaceActive,
+    workspaceActive: Boolean(cloudOwner && !isLocked),
     gtd,
     redirectTokenNonce,
   });
@@ -199,7 +243,7 @@ export default function App() {
 
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
-  }, [workspaceActive, cloudOwner?.uid]);
+  }, [workspaceActive, activeOwner?.uid]);
 
   const navigateTo = useCallback(
     (
@@ -275,7 +319,7 @@ export default function App() {
 
   // Desktop keyboard shortcuts: N = Quick Capture, V = Voice Capture, P = Process Inbox
   useEffect(() => {
-    if (!cloudOwner || isLocked) return;
+    if (!activeOwner || isLocked) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const target = e.target as HTMLElement | null;
@@ -305,7 +349,7 @@ export default function App() {
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [
-    cloudOwner,
+    activeOwner,
     isLocked,
     nav.captureOpen,
     nav.processOpen,
@@ -384,13 +428,33 @@ export default function App() {
     }
   };
 
+  const handleTryGuestDemo = () => {
+    setAuthError(null);
+    setCanUseRedirectFallback(false);
+    setSuggestedLocalhostUrl(undefined);
+    try {
+      window.sessionStorage.setItem(GUEST_MODE_SESSION_KEY, '1');
+    } catch {
+      // Ignore storage errors in restricted contexts.
+    }
+    setGuestMode(true);
+  };
+
   const handleSignOut = async () => {
     if (cloudOwner) {
       clearGoogleTokenSession(cloudOwner.uid);
     }
     setCaptureVoiceMode(false);
-    await signOut(auth);
-    setCloudOwner(null);
+    try {
+      window.sessionStorage.removeItem(GUEST_MODE_SESSION_KEY);
+    } catch {
+      // Ignore storage errors in restricted contexts.
+    }
+    setGuestMode(false);
+    if (cloudOwner) {
+      await signOut(auth);
+      setCloudOwner(null);
+    }
   };
 
   // Coordinated GTD + Google Calendar / Tasks action handlers
@@ -624,15 +688,15 @@ export default function App() {
       return true;
     }
     const ok = await verifyPassphrase(passphrase, lockConfig.hash);
-    if (ok && cloudOwner) {
-      setSessionUnlocked(true, cloudOwner.uid);
+    if (ok && activeOwner) {
+      setSessionUnlocked(true, activeOwner.uid);
       setUnlocked(true);
     }
     return ok;
   };
 
   const handleEnableLock = async (passphrase: string, hint?: string) => {
-    if (!cloudOwner) return;
+    if (!activeOwner) return;
     const hash = await sha256Hex(passphrase);
     const nextConfig: LockConfig = {
       enabled: true,
@@ -640,9 +704,9 @@ export default function App() {
       hint,
       updatedAt: new Date().toISOString(),
     };
-    saveLockConfig(nextConfig, cloudOwner.uid);
+    saveLockConfig(nextConfig, activeOwner.uid);
     setLockConfig(nextConfig);
-    setSessionUnlocked(true, cloudOwner.uid);
+    setSessionUnlocked(true, activeOwner.uid);
     setUnlocked(true);
   };
 
@@ -665,11 +729,11 @@ export default function App() {
   const handleDisableLock = async (
     currentPassphrase: string
   ): Promise<{ ok: true } | { ok: false; error: string }> => {
-    if (!cloudOwner) {
+    if (!activeOwner) {
       return { ok: false, error: 'Not signed in.' };
     }
     if (!lockConfig?.hash) {
-      clearLockConfig(cloudOwner.uid);
+      clearLockConfig(activeOwner.uid);
       setLockConfig(null);
       setUnlocked(true);
       return { ok: true };
@@ -678,15 +742,15 @@ export default function App() {
     if (!valid) {
       return { ok: false, error: 'Current PIN or passphrase is incorrect.' };
     }
-    clearLockConfig(cloudOwner.uid);
+    clearLockConfig(activeOwner.uid);
     setLockConfig(null);
     setUnlocked(true);
     return { ok: true };
   };
 
   const handleLockNow = () => {
-    if (!lockConfig?.enabled || !cloudOwner) return;
-    setSessionUnlocked(false, cloudOwner.uid);
+    if (!lockConfig?.enabled || !activeOwner) return;
+    setSessionUnlocked(false, activeOwner.uid);
     setUnlocked(false);
   };
 
@@ -780,17 +844,27 @@ export default function App() {
     );
   }
 
-  if (!cloudOwner) {
+  if (!activeOwner) {
     return (
-      <AuthGateScreen
-        onSignIn={handleGoogleSignIn}
-        onSignInRedirect={
-          canUseRedirectFallback ? handleGoogleRedirectSignIn : undefined
-        }
-        errorMessage={authError}
-        suggestedLocalhostUrl={suggestedLocalhostUrl}
-        isFirebaseConfigured={isFirebaseConfigured}
-      />
+      <>
+        <AuthGateScreen
+          onSignIn={handleGoogleSignIn}
+          onSignInRedirect={
+            canUseRedirectFallback ? handleGoogleRedirectSignIn : undefined
+          }
+          onTryGuestDemo={handleTryGuestDemo}
+          onShareApp={() => setShareKind('app')}
+          errorMessage={authError}
+          suggestedLocalhostUrl={suggestedLocalhostUrl}
+          isFirebaseConfigured={isFirebaseConfigured}
+        />
+        <ShareModal
+          open={shareKind !== null}
+          kind={shareKind ?? 'app'}
+          stats={shareStats}
+          onClose={() => setShareKind(null)}
+        />
+      </>
     );
   }
 
@@ -823,7 +897,10 @@ export default function App() {
           syncStatus={syncStatus}
           syncError={syncError}
           onRetrySync={retrySync}
-          userEmail={cloudOwner.email}
+          userEmail={activeOwner.email}
+          isGuest={Boolean(activeOwner.isGuest)}
+          onSignInFromGuest={() => void handleGoogleSignIn()}
+          onShareApp={() => setShareKind('app')}
           lockEnabled={Boolean(lockConfig?.enabled)}
           onLockNow={handleLockNow}
           onSignOut={() => void handleSignOut()}
@@ -848,7 +925,11 @@ export default function App() {
                 googleSyncState={google.syncState}
                 googleSyncError={google.syncError}
                 googleErrorHelpUrl={google.errorHelpUrl}
-                onConnectGoogle={() => void google.connect()}
+                onConnectGoogle={() =>
+                  activeOwner.isGuest
+                    ? void handleGoogleSignIn()
+                    : void google.connect()
+                }
                 onSyncGoogleCalendar={() => void google.syncNow('calendar')}
               />
             )}
@@ -856,7 +937,7 @@ export default function App() {
             {nav.activeTab === 'inbox' && (
               <InboxView
                 inbox={store.inbox}
-                ownerUid={cloudOwner.uid}
+                ownerUid={activeOwner.uid}
                 mindSweepOpen={nav.mindSweepOpen}
                 onOpenMindSweep={() => navigateTo({ mindSweepOpen: true })}
                 onCloseMindSweep={() =>
@@ -866,13 +947,18 @@ export default function App() {
                 onAddManyToInbox={gtd.addManyToInbox}
                 onDeleteInboxItem={handleDeleteInboxItem}
                 onStartProcess={() => navigateTo({ processOpen: true })}
+                onShareInboxZero={() => setShareKind('inbox-zero')}
                 googleConnected={google.connected}
                 googleConnecting={google.connecting}
                 googleTasksInboxEnabled={google.config.tasksInboxEnabled}
                 googleSyncState={google.syncState}
                 googleSyncError={google.syncError}
                 googleErrorHelpUrl={google.errorHelpUrl}
-                onConnectGoogle={() => void google.connect()}
+                onConnectGoogle={() =>
+                  activeOwner.isGuest
+                    ? void handleGoogleSignIn()
+                    : void google.connect()
+                }
                 onSyncGoogleTasks={() => void google.syncNow('tasks')}
               />
             )}
@@ -890,7 +976,11 @@ export default function App() {
                 googleSyncState={google.syncState}
                 googleSyncError={google.syncError}
                 googleErrorHelpUrl={google.errorHelpUrl}
-                onConnectGoogle={() => void google.connect()}
+                onConnectGoogle={() =>
+                  activeOwner.isGuest
+                    ? void handleGoogleSignIn()
+                    : void google.connect()
+                }
                 onSyncGoogleTasks={() => void google.syncNow('tasks')}
               />
             )}
@@ -900,7 +990,7 @@ export default function App() {
                 projects={store.projects}
                 nextActions={store.nextActions}
                 areas={store.horizons.areas20k}
-                ownerUid={cloudOwner.uid}
+                ownerUid={activeOwner.uid}
                 selectedProjectId={nav.selectedProjectId}
                 mobileShowDetail={nav.mobileProjectDetail}
                 onSelectProject={(id) =>
@@ -925,7 +1015,7 @@ export default function App() {
             {nav.activeTab === 'more' && (
               <MoreView
                 section={nav.moreSection}
-                ownerUid={cloudOwner.uid}
+                ownerUid={activeOwner.uid}
                 onSelectSection={(section) =>
                   navigateTo({ activeTab: 'more', moreSection: section })
                 }
@@ -964,9 +1054,13 @@ export default function App() {
                 onToggleReviewStep={gtd.toggleWeeklyReviewStep}
                 onUpdateReviewNote={gtd.updateWeeklyReviewNote}
                 onFinishReview={gtd.finishWeeklyReview}
-                userEmail={cloudOwner.email}
+                userEmail={activeOwner.email}
                 syncStatus={syncStatus}
                 onSignOut={() => void handleSignOut()}
+                isGuest={Boolean(activeOwner.isGuest)}
+                onSignInFromGuest={() => void handleGoogleSignIn()}
+                onShareApp={() => setShareKind('app')}
+                onShareWeeklyReview={() => setShareKind('weekly-review')}
                 lockEnabled={Boolean(lockConfig?.enabled)}
                 lockHint={lockConfig?.hint}
                 onEnableLock={handleEnableLock}
@@ -999,7 +1093,7 @@ export default function App() {
 
       <QuickCaptureModal
         open={nav.captureOpen}
-        ownerUid={cloudOwner.uid}
+        ownerUid={activeOwner.uid}
         initialVoiceMode={captureVoiceMode}
         onClose={() => popOrNavigateTo({ ...nav, captureOpen: false })}
         onCapture={gtd.addToInbox}
@@ -1022,6 +1116,13 @@ export default function App() {
         googleCalendarConnected={
           google.connected && google.config.calendarEnabled
         }
+      />
+
+      <ShareModal
+        open={shareKind !== null}
+        kind={shareKind ?? 'app'}
+        stats={shareStats}
+        onClose={() => setShareKind(null)}
       />
     </div>
   );

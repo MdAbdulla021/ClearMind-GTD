@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowUpRight,
   CheckCircle2,
+  Share2,
   Sparkles,
 } from 'lucide-react';
 import { WEEKLY_REVIEW_STEPS } from '../../data/gtdConstants';
@@ -20,6 +21,7 @@ interface WeeklyReviewPanelProps {
   onUpdateNote: (note: string) => void;
   onFinishReview: () => void;
   onJump: (tab: TabId, moreSection?: MoreSectionId) => void;
+  onShareWeeklyReview?: () => void;
 }
 
 export function WeeklyReviewPanel({
@@ -30,6 +32,7 @@ export function WeeklyReviewPanel({
   onUpdateNote,
   onFinishReview,
   onJump,
+  onShareWeeklyReview,
 }: WeeklyReviewPanelProps) {
   const [justFinished, setJustFinished] = useState(false);
   const { isCompleting, triggerComplete } = useActionFeedback();
@@ -62,9 +65,21 @@ export function WeeklyReviewPanel({
           </p>
         </div>
         {review.lastCompletedISO && (
-          <p className="text-xs text-[#34D399] tabular-nums">
-            Last completed {formatShortDate(review.lastCompletedISO)}
-          </p>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <p className="text-xs text-[#34D399] tabular-nums">
+              Last completed {formatShortDate(review.lastCompletedISO)}
+            </p>
+            {onShareWeeklyReview && !justFinished && (
+              <button
+                type="button"
+                onClick={onShareWeeklyReview}
+                className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#0D0D0D] border border-[#262626] text-xs font-medium text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+              >
+                <Share2 className="w-3.5 h-3.5 text-[#34D399]" aria-hidden="true" />
+                <span>Share Review</span>
+              </button>
+            )}
+          </div>
         )}
       </div>
 
@@ -82,13 +97,25 @@ export function WeeklyReviewPanel({
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={() => setJustFinished(false)}
-            className="text-xs font-medium text-[#34D399] hover:underline self-end sm:self-center"
-          >
-            Dismiss
-          </button>
+          <div className="flex flex-wrap items-center gap-3 self-end sm:self-center">
+            {onShareWeeklyReview && (
+              <button
+                type="button"
+                onClick={onShareWeeklyReview}
+                className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#34D399] text-[#000000] text-xs font-semibold hover:bg-[#38BDF8] hover:text-[#000000] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+              >
+                <Share2 className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Share Weekly Review</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setJustFinished(false)}
+              className="text-xs font-medium text-[#34D399] hover:underline"
+            >
+              Dismiss
+            </button>
+          </div>
         </div>
       )}
 

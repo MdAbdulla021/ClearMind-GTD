@@ -17,22 +17,44 @@ function readEnv(key: string): string {
   return typeof val === 'string' ? val.trim() : '';
 }
 
+const rawBundledConfig = bundledFirebaseConfig as {
+  projectId?: string;
+  appId?: string;
+  apiKey?: string;
+  authDomain?: string;
+  firestoreDatabaseId?: string;
+  storageBucket?: string;
+  messagingSenderId?: string;
+  measurementId?: string;
+};
+
+const resolvedProjectId =
+  readEnv('VITE_FIREBASE_PROJECT_ID') || rawBundledConfig.projectId || '';
+const projectDefaultDatabaseId =
+  resolvedProjectId === 'friendly-flag-jc43l'
+    ? 'ai-studio-clearmindgtd-36c335f4-eab0-4f94-9f0e-7aec711f5067'
+    : '(default)';
+
 export const resolvedFirebaseConfig = {
-  projectId: readEnv('VITE_FIREBASE_PROJECT_ID') || bundledFirebaseConfig.projectId,
-  appId: readEnv('VITE_FIREBASE_APP_ID') || bundledFirebaseConfig.appId,
-  apiKey: readEnv('VITE_FIREBASE_API_KEY') || bundledFirebaseConfig.apiKey,
-  authDomain: readEnv('VITE_FIREBASE_AUTH_DOMAIN') || bundledFirebaseConfig.authDomain,
+  projectId: resolvedProjectId,
+  appId: readEnv('VITE_FIREBASE_APP_ID') || rawBundledConfig.appId || '',
+  apiKey: readEnv('VITE_FIREBASE_API_KEY') || rawBundledConfig.apiKey || '',
+  authDomain:
+    readEnv('VITE_FIREBASE_AUTH_DOMAIN') || rawBundledConfig.authDomain || '',
   firestoreDatabaseId:
     readEnv('VITE_FIREBASE_FIRESTORE_DATABASE_ID') ||
-    bundledFirebaseConfig.firestoreDatabaseId ||
-    '(default)',
+    rawBundledConfig.firestoreDatabaseId ||
+    projectDefaultDatabaseId,
   storageBucket:
-    readEnv('VITE_FIREBASE_STORAGE_BUCKET') || bundledFirebaseConfig.storageBucket,
+    readEnv('VITE_FIREBASE_STORAGE_BUCKET') || rawBundledConfig.storageBucket || '',
   messagingSenderId:
     readEnv('VITE_FIREBASE_MESSAGING_SENDER_ID') ||
-    bundledFirebaseConfig.messagingSenderId,
+    rawBundledConfig.messagingSenderId ||
+    '',
   measurementId:
-    readEnv('VITE_FIREBASE_MEASUREMENT_ID') || bundledFirebaseConfig.measurementId,
+    readEnv('VITE_FIREBASE_MEASUREMENT_ID') ||
+    rawBundledConfig.measurementId ||
+    '',
 };
 
 export const isFirebaseConfigured = Boolean(

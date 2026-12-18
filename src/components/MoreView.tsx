@@ -6,6 +6,7 @@ import {
   CheckSquare,
   Compass,
   Settings,
+  Share2,
   Sparkles,
   UserCheck,
 } from 'lucide-react';
@@ -93,6 +94,10 @@ interface MoreViewProps {
   onResetFresh: () => void;
   onResetSample: () => void;
   onJump: (tab: TabId, moreSection?: MoreSectionId) => void;
+  isGuest?: boolean;
+  onSignInFromGuest?: () => void;
+  onShareApp?: () => void;
+  onShareWeeklyReview?: () => void;
 }
 
 export function MoreView(props: MoreViewProps) {
@@ -186,13 +191,25 @@ export function MoreView(props: MoreViewProps) {
   if (section === 'hub') {
     return (
       <div className="space-y-6">
-        <header>
-          <p className="text-xs font-medium text-[#A3A3A3]">
-            Organize, Review & Higher Horizons
-          </p>
-          <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-[#F5F5F5] mt-1">
-            More GTD Tools
-          </h1>
+        <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+          <div>
+            <p className="text-xs font-medium text-[#A3A3A3]">
+              Organize, Review & Higher Horizons
+            </p>
+            <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-[#F5F5F5] mt-1">
+              More GTD Tools
+            </h1>
+          </div>
+          {props.onShareApp && (
+            <button
+              type="button"
+              onClick={props.onShareApp}
+              className="min-h-[42px] px-4 py-2 rounded-xl bg-[#0D0D0D] border border-[#262626] text-xs font-medium text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 transition-colors inline-flex items-center gap-2 self-start sm:self-auto whitespace-nowrap shrink-0"
+            >
+              <Share2 className="w-4 h-4 text-[#38BDF8]" aria-hidden="true" />
+              <span>Share ClearMind GTD</span>
+            </button>
+          )}
         </header>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
@@ -335,6 +352,7 @@ export function MoreView(props: MoreViewProps) {
           onUpdateNote={props.onUpdateReviewNote}
           onFinishReview={props.onFinishReview}
           onJump={props.onJump}
+          onShareWeeklyReview={props.onShareWeeklyReview}
         />
       )}
 
@@ -345,6 +363,8 @@ export function MoreView(props: MoreViewProps) {
           userEmail={props.userEmail}
           syncStatus={props.syncStatus}
           onSignOut={props.onSignOut}
+          isGuest={props.isGuest}
+          onSignInFromGuest={props.onSignInFromGuest}
           lockEnabled={props.lockEnabled}
           lockHint={props.lockHint}
           onEnableLock={props.onEnableLock}

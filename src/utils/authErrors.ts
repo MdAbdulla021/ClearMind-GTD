@@ -196,6 +196,20 @@ export function formatGoogleAuthError(
     error instanceof Error && error.message
       ? error.message
       : 'Google Sign-In failed. Please try again.';
+  const lowerRaw = rawMessage.toLowerCase();
+
+  if (
+    lowerRaw.includes('access_denied') ||
+    lowerRaw.includes('verification process') ||
+    lowerRaw.includes('developer-approved testers')
+  ) {
+    return {
+      message:
+        'Google Sign-In is currently restricted to developer-approved testers on this Firebase project\'s OAuth consent screen. Add your Google email under Test Users in Google Cloud Console → OAuth consent screen, or click "Try Live Workspace" below to start offline right away.',
+      isCancelled: false,
+      suggestRedirect: false,
+    };
+  }
 
   return {
     message: rawMessage,

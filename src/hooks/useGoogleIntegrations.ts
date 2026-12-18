@@ -222,9 +222,14 @@ export function useGoogleIntegrations(params: {
               const cals = await listGoogleCalendars(accessToken);
               setCalendars(cals);
             } catch (err) {
-              if (err instanceof GoogleIntegrationError && err.code !== 'API_ERROR') {
+              if (
+                err instanceof GoogleIntegrationError &&
+                (err.code === 'AUTH_EXPIRED' || err.code === 'API_DISABLED')
+              ) {
                 throw err;
               }
+              // listGoogleCalendars requires calendar.readonly / calendarList.readonly;
+              // primary calendar event sync still works with minimal calendar.events scope.
             }
 
             const todayISO = getLocalTodayISO();

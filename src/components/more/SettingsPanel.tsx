@@ -56,6 +56,8 @@ interface SettingsPanelProps {
   onResetFresh: () => void;
   onResetSample: () => void;
   google: ReturnType<typeof useGoogleIntegrations>;
+  isGuest?: boolean;
+  onSignInFromGuest?: () => void;
 }
 
 export function SettingsPanel({
@@ -74,6 +76,8 @@ export function SettingsPanel({
   onResetFresh,
   onResetSample,
   google,
+  isGuest = false,
+  onSignInFromGuest,
 }: SettingsPanelProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [statusMsg, setStatusMsg] = useState<{
@@ -246,20 +250,37 @@ export function SettingsPanel({
               <Cloud className="w-4 h-4 text-[#E5E5E5]" aria-hidden="true" />
               <span>Real-Time Cloud Sync (Firebase)</span>
             </h3>
-            <p className="text-xs text-[#A3A3A3] mt-0.5">
-              Signed in as{' '}
-              <span className="font-mono text-[#F5F5F5]">{userEmail}</span> · Status:{' '}
-              <span className="text-[#34D399] font-medium">{syncStatus.label}</span>
-            </p>
+            {isGuest ? (
+              <p className="text-xs text-[#A3A3A3] mt-0.5">
+                Running in <span className="text-[#38BDF8] font-medium">Live Demo Mode</span> — saved locally on this device. Sign in with Google anytime to enable encrypted cloud sync.
+              </p>
+            ) : (
+              <p className="text-xs text-[#A3A3A3] mt-0.5">
+                Signed in as{' '}
+                <span className="font-mono text-[#F5F5F5]">{userEmail}</span> · Status:{' '}
+                <span className="text-[#34D399] font-medium">{syncStatus.label}</span>
+              </p>
+            )}
           </div>
-          <button
-            type="button"
-            onClick={onSignOut}
-            className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-[#181818] border border-[#262626] text-xs font-medium text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
-          >
-            <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Sign Out</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {isGuest && onSignInFromGuest && (
+              <button
+                type="button"
+                onClick={onSignInFromGuest}
+                className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-[#E5E5E5] border border-[#E5E5E5] text-xs font-semibold text-[#000000] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 hover:text-[#F5F5F5] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+              >
+                <span>Sign in with Google</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onSignOut}
+              className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-[#181818] border border-[#262626] text-xs font-medium text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{isGuest ? 'Exit Demo' : 'Sign Out'}</span>
+            </button>
+          </div>
         </div>
       </section>
 
@@ -322,7 +343,11 @@ export function SettingsPanel({
             ) : (
               <button
                 type="button"
-                onClick={() => void google.connect()}
+                onClick={() =>
+                  isGuest && onSignInFromGuest
+                    ? onSignInFromGuest()
+                    : void google.connect()
+                }
                 disabled={google.connecting}
                 className="min-h-[40px] px-4 py-1.5 rounded-xl bg-[#E5E5E5] border border-[#E5E5E5] text-[#000000] text-xs font-semibold hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 hover:text-[#F5F5F5] disabled:opacity-60 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
               >
@@ -330,6 +355,8 @@ export function SettingsPanel({
                 <span>
                   {google.connecting
                     ? 'Connecting...'
+                    : isGuest
+                    ? 'Sign in to Connect Google'
                     : 'Connect Google Calendar & Tasks'}
                 </span>
               </button>
@@ -342,7 +369,11 @@ export function SettingsPanel({
           errorHelpUrl={google.errorHelpUrl}
           connected={google.connected}
           connecting={google.connecting}
-          onConnect={() => void google.connect()}
+          onConnect={() =>
+            isGuest && onSignInFromGuest
+              ? onSignInFromGuest()
+              : void google.connect()
+          }
           onRetry={() => void google.syncNow('all')}
         />
 

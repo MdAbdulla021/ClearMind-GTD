@@ -25,9 +25,9 @@ export const GOOGLE_CALENDAR_SCOPE =
   'https://www.googleapis.com/auth/calendar.events';
 export const GOOGLE_TASKS_SCOPE = 'https://www.googleapis.com/auth/tasks';
 
-const TOKEN_SESSION_PREFIX = 'clearmind_google_oauth_v1';
 const CONFIG_STORAGE_PREFIX = 'clearmind_google_config_v1';
 const DEFAULT_TOKEN_TTL_MS = 50 * 60 * 1000;
+const IN_MEMORY_TOKEN_SESSIONS = new Map<string, GoogleTokenSession>();
 
 export interface GoogleTokenSession {
   accessToken: string;
@@ -139,24 +139,14 @@ export function saveGoogleConfig(
 export function loadGoogleTokenSession(
   uid?: string
 ): GoogleTokenSession | null {
-  if (!uid || typeof window === 'undefined') return null;
-  try {
-    const raw = window.sessionStorage.getItem(`${TOKEN_SESSION_PREFIX}_${uid}`);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<GoogleTokenSession>;
-    if (!parsed.accessToken || !parsed.expiresAtMs) return null;
-    if (Date.now() >= parsed.expiresAtMs) {
-      window.sessionStorage.removeItem(`${TOKEN_SESSION_PREFIX}_${uid}`);
-      return null;
-    }
-    return {
-      accessToken: parsed.accessToken,
-      email: parsed.email || '',
-      expiresAtMs: parsed.expiresAtMs,
-    };
-  } catch {
+  if (!uid) return null;
+  const cached = IN_MEMORY_TOKEN_SESSIONS.get(uid);
+  if (!cached) return null;
+  if (Date.now() >= cached.expiresAtMs) {
+    IN_MEMORY_TOKEN_SESSIONS.delete(uid);
     return null;
   }
+  return cached;
 }
 
 export function saveGoogleTokenSession(
@@ -168,26 +158,15 @@ export function saveGoogleTokenSession(
     email: session.email || '',
     expiresAtMs: session.expiresAtMs || Date.now() + DEFAULT_TOKEN_TTL_MS,
   };
-  if (uid && typeof window !== 'undefined') {
-    try {
-      window.sessionStorage.setItem(
-        `${TOKEN_SESSION_PREFIX}_${uid}`,
-        JSON.stringify(normalized)
-      );
-    } catch {
-      // Ignore storage errors
-    }
+  if (uid) {
+    IN_MEMORY_TOKEN_SESSIONS.set(uid, normalized);
   }
   return normalized;
 }
 
 export function clearGoogleTokenSession(uid?: string): void {
-  if (!uid || typeof window === 'undefined') return;
-  try {
-    window.sessionStorage.removeItem(`${TOKEN_SESSION_PREFIX}_${uid}`);
-  } catch {
-    // Ignore
-  }
+  if (!uid) return;
+  IN_MEMORY_TOKEN_SESSIONS.delete(uid);
 }
 
 function buildScopedGoogleProvider(loginHint?: string): GoogleAuthProvider {
@@ -252,7 +231,16 @@ export async function connectGoogleCalendarAndTasks(
       typeof window !== 'undefined' &&
       (window.innerWidth < 768 ||
         /Android|iPhone|iPad|iPod/i.test(navigator.userAgent));
+    let inIframe = false;
+    if (typeof window !== 'undefined') {
+      try {
+        inIframe = window.self !== window.top;
+      } catch {
+        inIframe = true;
+      }
+    }
     if (
+      !inIframe &&
       isMobile &&
       auth.currentUser &&
       (code === 'auth/popup-blocked' ||
@@ -269,10 +257,23 @@ export async function connectGoogleCalendarAndTasks(
       );
     }
 
-    throw new GoogleIntegrationError(
-      err instanceof Error ? err.message : 'Failed to connect Google services.',
-      'API_ERROR'
-    );
+    const rawMsg =
+      err instanceof Error ? err.message : 'Failed to connect Google services.';
+    const lowerMsg = rawMsg.toLowerCase();
+    if (
+      lowerMsg.includes('access_denied') ||
+      lowerMsg.includes('verification process') ||
+      lowerMsg.includes('developer-approved testers')
+    ) {
+      const urls = getGoogleApiConsoleUrls();
+      throw new GoogleIntegrationError(
+        `Google blocked Calendar/Tasks access because this project's OAuth consent screen is still in Testing mode for "${email || 'your account'}". Add your email under Test Users (or publish the app) in Google Cloud Console.`,
+        'API_ERROR',
+        urls.consentScreenUrl
+      );
+    }
+
+    throw new GoogleIntegrationError(rawMsg, 'API_ERROR');
   }
 }
 
@@ -320,8 +321,10 @@ async function googleFetchJson<T>(
       res.status === 403 &&
       (lower.includes('insufficient') || lower.includes('scope'))
     ) {
+      const label =
+        service === 'calendar' ? 'Google Calendar' : 'Google Tasks';
       throw new GoogleIntegrationError(
-        'Missing Google Calendar or Tasks permission. Click Reconnect Google and check all permission boxes.',
+        `Missing ${label} permission. Click Reconnect Google and check all permission boxes.`,
         'SCOPE_MISSING'
       );
     }

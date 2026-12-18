@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://clearmind-gtd.ai.studio/sitemap.xml

@@ -159,6 +159,8 @@ export const VoiceNoteRecorder = forwardRef<
   });
 
   const autoStartedRef = useRef(false);
+  const onRecordingStateChangeRef = useRef(onRecordingStateChange);
+  onRecordingStateChangeRef.current = onRecordingStateChange;
 
   useImperativeHandle(
     ref,
@@ -170,8 +172,14 @@ export const VoiceNoteRecorder = forwardRef<
   );
 
   useEffect(() => {
-    onRecordingStateChange?.(isRecording);
-  }, [isRecording, onRecordingStateChange]);
+    onRecordingStateChangeRef.current?.(isRecording);
+  }, [isRecording]);
+
+  useEffect(() => {
+    return () => {
+      onRecordingStateChangeRef.current?.(false);
+    };
+  }, []);
 
   useEffect(() => {
     if (autoStart && isSupported && !autoStartedRef.current) {

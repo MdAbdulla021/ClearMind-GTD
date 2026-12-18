@@ -26,6 +26,7 @@ function openVoiceDb(): Promise<IDBDatabase | null> {
       };
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => resolve(null);
+      req.onblocked = () => resolve(null);
     } catch {
       resolve(null);
     }
@@ -45,6 +46,19 @@ export async function saveVoiceBlob(
   const db = await openVoiceDb();
   if (!db) return false;
   return new Promise((resolve) => {
+    let settled = false;
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timeoutId);
+      try {
+        db.close();
+      } catch {
+        // Ignore close errors
+      }
+      resolve(ok);
+    };
+    const timeoutId = window.setTimeout(() => finish(false), 3000);
     try {
       const tx = db.transaction(STORE_NAME, 'readwrite');
       const store = tx.objectStore(STORE_NAME);
@@ -57,17 +71,11 @@ export async function saveVoiceBlob(
         createdAtISO: meta.createdAtISO,
       };
       store.put(record);
-      tx.oncomplete = () => {
-        db.close();
-        resolve(true);
-      };
-      tx.onerror = () => {
-        db.close();
-        resolve(false);
-      };
+      tx.oncomplete = () => finish(true);
+      tx.onerror = () => finish(false);
+      tx.onabort = () => finish(false);
     } catch {
-      db.close();
-      resolve(false);
+      finish(false);
     }
   });
 }

@@ -76,50 +76,54 @@ export function QuickCaptureModal({
     if (saving) return;
 
     let clipToSave = pendingClip;
-    if (isRecordingAudio && recorderRef.current) {
-      setSaving(true);
-      const flushed = await recorderRef.current.stopAndFlush();
-      if (flushed) {
-        clipToSave = flushed;
+    try {
+      if (isRecordingAudio && recorderRef.current) {
+        setSaving(true);
+        const flushed = await recorderRef.current.stopAndFlush();
+        if (flushed) {
+          clipToSave = flushed;
+        }
+        setIsRecordingAudio(false);
       }
-    }
 
-    if (!text.trim() && !clipToSave) {
+      if (!text.trim() && !clipToSave) {
+        setError('Type, dictate, or attach a voice note before capturing.');
+        return;
+      }
+
+      let finalMeta: VoiceNoteMeta | undefined;
+      if (clipToSave) {
+        setSaving(true);
+        const resolvedTranscript =
+          text.trim() || clipToSave.meta.transcript || undefined;
+        finalMeta = {
+          ...clipToSave.meta,
+          transcript: resolvedTranscript,
+        };
+        await saveVoiceBlob(finalMeta.id, clipToSave.blob, {
+          ownerUid,
+          mimeType: finalMeta.mimeType,
+          durationSec: finalMeta.durationSec,
+          createdAtISO: finalMeta.createdAtISO,
+        });
+      }
+
+      const titleToSave =
+        text.trim() ||
+        (finalMeta
+          ? buildDefaultVoiceNoteTitle(finalMeta.durationSec, finalMeta.transcript)
+          : '');
+
+      onCapture(titleToSave, notes, finalMeta);
+      setText('');
+      setNotes('');
+      setPendingClip(null);
+      setShowNotes(false);
+      setError('');
+      onClose();
+    } finally {
       setSaving(false);
-      setError('Type, dictate, or attach a voice note before capturing.');
-      return;
     }
-
-    let finalMeta: VoiceNoteMeta | undefined;
-    if (clipToSave) {
-      const resolvedTranscript =
-        text.trim() || clipToSave.meta.transcript || undefined;
-      finalMeta = {
-        ...clipToSave.meta,
-        transcript: resolvedTranscript,
-      };
-      await saveVoiceBlob(finalMeta.id, clipToSave.blob, {
-        ownerUid,
-        mimeType: finalMeta.mimeType,
-        durationSec: finalMeta.durationSec,
-        createdAtISO: finalMeta.createdAtISO,
-      });
-    }
-
-    const titleToSave =
-      text.trim() ||
-      (finalMeta
-        ? buildDefaultVoiceNoteTitle(finalMeta.durationSec, finalMeta.transcript)
-        : '');
-
-    onCapture(titleToSave, notes, finalMeta);
-    setText('');
-    setNotes('');
-    setPendingClip(null);
-    setShowNotes(false);
-    setSaving(false);
-    setError('');
-    onClose();
   };
 
   return (
@@ -197,7 +201,10 @@ export function QuickCaptureModal({
               <VoiceNotePlayer
                 voiceNote={pendingClip.meta}
                 pendingBlob={pendingClip.blob}
-                onDelete={() => setPendingClip(null)}
+                onDelete={() => {
+                  setIsRecordingAudio(false);
+                  setPendingClip(null);
+                }}
                 compact
               />
             ) : (
@@ -214,6 +221,7 @@ export function QuickCaptureModal({
                   }
                 }}
                 onRecorded={(clip) => {
+                  setIsRecordingAudio(false);
                   setPendingClip(clip);
                   if (!text.trim() && clip.meta.transcript) {
                     setText(clip.meta.transcript);
@@ -273,7 +281,9 @@ export function QuickCaptureModal({
               disabled={saving}
               className="min-h-[44px] px-5 py-2 rounded-xl bg-[#E5E5E5] border border-[#E5E5E5] text-[#000000] font-semibold text-sm hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 hover:text-[#F5F5F5] disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
             >
-              {isRecordingAudio ? 'Stop & Capture' : 'Capture to Inbox'}
+              {isRecordingAudio && !pendingClip
+                ? 'Stop & Capture'
+                : 'Capture to Inbox'}
             </button>
           </div>
         </form>

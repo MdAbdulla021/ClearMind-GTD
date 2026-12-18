@@ -4,7 +4,12 @@ import type { RecordedVoiceClip } from '../hooks/useVoiceCapture';
 import type { VoiceNoteMeta } from '../types/gtd';
 import { appendDictatedText, buildDefaultVoiceNoteTitle } from '../utils/voiceLogic';
 import { saveVoiceBlob } from '../utils/voiceStorage';
-import { VoiceMicButton, VoiceNotePlayer, VoiceNoteRecorder } from './VoiceControls';
+import {
+  VoiceMicButton,
+  VoiceNotePlayer,
+  VoiceNoteRecorder,
+  type VoiceNoteRecorderHandle,
+} from './VoiceControls';
 
 interface QuickCaptureModalProps {
   open: boolean;
@@ -26,13 +31,20 @@ export function QuickCaptureModal({
   const [showNotes, setShowNotes] = useState(false);
   const [pendingClip, setPendingClip] = useState<RecordedVoiceClip | null>(null);
   const [isRecordingAudio, setIsRecordingAudio] = useState(false);
+  const [autoStartVoice, setAutoStartVoice] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
+  const recorderRef = useRef<VoiceNoteRecorderHandle>(null);
+  const userTypedRef = useRef(false);
 
   useEffect(() => {
     if (open) {
       setError('');
       setPendingClip(null);
+      setSaving(false);
+      userTypedRef.current = false;
+      setAutoStartVoice(Boolean(initialVoiceMode));
       if (!initialVoiceMode) {
         const timer = window.setTimeout(() => {
           inputRef.current?.focus();
@@ -41,6 +53,7 @@ export function QuickCaptureModal({
       }
     } else {
       setIsRecordingAudio(false);
+      setAutoStartVoice(false);
     }
   }, [open, initialVoiceMode]);
 
@@ -60,18 +73,32 @@ export function QuickCaptureModal({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!text.trim() && !pendingClip) {
+    if (saving) return;
+
+    let clipToSave = pendingClip;
+    if (isRecordingAudio && recorderRef.current) {
+      setSaving(true);
+      const flushed = await recorderRef.current.stopAndFlush();
+      if (flushed) {
+        clipToSave = flushed;
+      }
+    }
+
+    if (!text.trim() && !clipToSave) {
+      setSaving(false);
       setError('Type, dictate, or attach a voice note before capturing.');
       return;
     }
 
     let finalMeta: VoiceNoteMeta | undefined;
-    if (pendingClip) {
+    if (clipToSave) {
+      const resolvedTranscript =
+        text.trim() || clipToSave.meta.transcript || undefined;
       finalMeta = {
-        ...pendingClip.meta,
-        transcript: text.trim() || undefined,
+        ...clipToSave.meta,
+        transcript: resolvedTranscript,
       };
-      await saveVoiceBlob(finalMeta.id, pendingClip.blob, {
+      await saveVoiceBlob(finalMeta.id, clipToSave.blob, {
         ownerUid,
         mimeType: finalMeta.mimeType,
         durationSec: finalMeta.durationSec,
@@ -90,6 +117,7 @@ export function QuickCaptureModal({
     setNotes('');
     setPendingClip(null);
     setShowNotes(false);
+    setSaving(false);
     setError('');
     onClose();
   };
@@ -139,6 +167,7 @@ export function QuickCaptureModal({
                 type="text"
                 value={text}
                 onChange={(e) => {
+                  userTypedRef.current = true;
                   setText(e.target.value);
                   if (error) setError('');
                 }}
@@ -149,6 +178,7 @@ export function QuickCaptureModal({
                 size="md"
                 label="Dictate thought"
                 onTranscript={(spoken) => {
+                  userTypedRef.current = true;
                   setText((prev) => appendDictatedText(prev, spoken));
                   if (error) setError('');
                 }}
@@ -172,11 +202,22 @@ export function QuickCaptureModal({
               />
             ) : (
               <VoiceNoteRecorder
-                autoStart={initialVoiceMode}
+                ref={recorderRef}
+                autoStart={autoStartVoice}
+                onAutoStartConsumed={() => setAutoStartVoice(false)}
                 label="Record Voice Note"
+                submitLabel="Stop & Attach"
                 onRecordingStateChange={setIsRecordingAudio}
+                onLiveTranscript={(spoken) => {
+                  if (!userTypedRef.current) {
+                    setText(spoken);
+                  }
+                }}
                 onRecorded={(clip) => {
                   setPendingClip(clip);
+                  if (!text.trim() && clip.meta.transcript) {
+                    setText(clip.meta.transcript);
+                  }
                   if (error) setError('');
                 }}
               />
@@ -229,10 +270,10 @@ export function QuickCaptureModal({
             </button>
             <button
               type="submit"
-              disabled={isRecordingAudio}
+              disabled={saving}
               className="min-h-[44px] px-5 py-2 rounded-xl bg-[#E5E5E5] border border-[#E5E5E5] text-[#000000] font-semibold text-sm hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 hover:text-[#F5F5F5] disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
             >
-              Capture to Inbox
+              {isRecordingAudio ? 'Stop & Capture' : 'Capture to Inbox'}
             </button>
           </div>
         </form>

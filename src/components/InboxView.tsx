@@ -1,10 +1,10 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   ArrowRight,
+  AudioLines,
   Brain,
   CheckCircle2,
   Inbox as InboxIcon,
-  Mic,
   Plus,
   Trash2,
   X,
@@ -47,6 +47,7 @@ export function InboxView({
   const [quickText, setQuickText] = useState('');
   const [quickError, setQuickError] = useState('');
   const [showVoiceBar, setShowVoiceBar] = useState(false);
+  const hadTextBeforeVoiceRef = useRef(false);
   const [sweepDraft, setSweepDraft] = useState('');
   const [sweepVoiceError, setSweepVoiceError] = useState('');
   const [checkedPrompts, setCheckedPrompts] = useState<string[]>([]);
@@ -149,17 +150,25 @@ export function InboxView({
           />
           <button
             type="button"
-            onClick={() => setShowVoiceBar((v) => !v)}
-            aria-label="Record voice note for Inbox"
-            title="Record voice note"
-            className={`min-h-[48px] min-w-[48px] px-3 rounded-xl border text-xs font-medium flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
+            onClick={() => {
+              setShowVoiceBar((v) => {
+                const next = !v;
+                if (next) {
+                  hadTextBeforeVoiceRef.current = Boolean(quickText.trim());
+                }
+                return next;
+              });
+            }}
+            aria-label="Record audio voice note for Inbox"
+            title="Record audio voice note"
+            className={`min-h-[48px] px-3 rounded-xl border text-xs font-medium flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
               showVoiceBar
                 ? 'bg-[#38BDF8]/15 border-[#38BDF8] text-[#38BDF8]'
                 : 'bg-[#0D0D0D] border-[#262626] text-[#A3A3A3] hover:text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10'
             }`}
           >
-            <Mic className="w-4 h-4" aria-hidden="true" />
-            <span className="hidden md:inline">Voice</span>
+            <AudioLines className="w-4 h-4" aria-hidden="true" />
+            <span className="hidden sm:inline">Voice Note</span>
           </button>
           <button
             type="submit"
@@ -174,8 +183,15 @@ export function InboxView({
             <VoiceNoteRecorder
               autoStart
               label="Record Voice Note"
+              submitLabel="Stop & Save to Inbox"
+              onLiveTranscript={(spoken) => {
+                if (!hadTextBeforeVoiceRef.current) {
+                  setQuickText(spoken);
+                }
+              }}
               onRecorded={async (clip) => {
-                const transcript = quickText.trim() || undefined;
+                const transcript =
+                  quickText.trim() || clip.meta.transcript || undefined;
                 const meta: VoiceNoteMeta = {
                   ...clip.meta,
                   transcript,

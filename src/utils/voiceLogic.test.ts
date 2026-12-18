@@ -7,6 +7,7 @@ import {
   collectReferencedVoiceNoteIds,
   formatBytesCompact,
   formatVoiceDuration,
+  mergeRecognitionResults,
   splitMindSweepSpeech,
 } from './voiceLogic.ts';
 
@@ -101,5 +102,18 @@ describe('voiceLogic helpers', () => {
 
     const ids = collectReferencedVoiceNoteIds(store);
     assert.deepEqual(Array.from(ids).sort(), ['vn_1', 'vn_2', 'vn_3']);
+  });
+
+  it('deduplicates Android cumulative SpeechRecognition final segments', () => {
+    const res = mergeRecognitionResults([
+      { isFinal: true, transcript: 'Call' },
+      { isFinal: true, transcript: 'Call the' },
+      { isFinal: true, transcript: 'Call the mechanic' },
+      { isFinal: true, transcript: 'Call the mechanic' },
+      { isFinal: true, transcript: 'tomorrow morning' },
+      { isFinal: false, transcript: 'at nine' },
+    ]);
+    assert.equal(res.finalText, 'Call the mechanic tomorrow morning');
+    assert.equal(res.interimText, 'at nine');
   });
 });

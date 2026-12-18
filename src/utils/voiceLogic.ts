@@ -56,6 +56,49 @@ export function buildDefaultVoiceNoteTitle(
   return `Voice note (${formatVoiceDuration(durationSec)})`;
 }
 
+export interface RecognitionResultEntry {
+  isFinal: boolean;
+  transcript: string;
+}
+
+/**
+ * Normalizes SpeechRecognition results across desktop and Android Chrome,
+ * collapsing Android's cumulative/repeated final segments into clean text.
+ */
+export function mergeRecognitionResults(
+  results: RecognitionResultEntry[]
+): { finalText: string; interimText: string } {
+  const finalChunks: string[] = [];
+  const interimChunks: string[] = [];
+
+  for (const item of results) {
+    const clean = item.transcript.trim();
+    if (!clean) continue;
+    if (item.isFinal) {
+      const prev = finalChunks[finalChunks.length - 1];
+      if (prev) {
+        const prevLow = prev.toLowerCase();
+        const cleanLow = clean.toLowerCase();
+        if (cleanLow === prevLow) {
+          continue;
+        }
+        if (cleanLow.startsWith(prevLow)) {
+          finalChunks[finalChunks.length - 1] = clean;
+          continue;
+        }
+      }
+      finalChunks.push(clean);
+    } else {
+      interimChunks.push(clean);
+    }
+  }
+
+  return {
+    finalText: finalChunks.join(' ').trim(),
+    interimText: interimChunks.join(' ').trim(),
+  };
+}
+
 export function collectReferencedVoiceNoteIds(store: GtdStore): Set<string> {
   const ids = new Set<string>();
   const addMeta = (meta?: VoiceNoteMeta) => {

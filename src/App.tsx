@@ -21,9 +21,15 @@ import { ProjectsView } from './components/ProjectsView';
 import { QuickCaptureModal } from './components/QuickCaptureModal';
 import { TodayView } from './components/TodayView';
 import { TopSyncBar } from './components/TopSyncBar';
-import { auth, googleProvider } from './firebase';
+import { auth, googleProvider, isFirebaseConfigured } from './firebase';
 import { useGtdStore, type CloudOwner } from './store/useGtdStore';
 import type { MoreSectionId, TabId } from './types/gtd';
+import {
+  formatGoogleAuthError,
+  isEmbeddedIframe,
+  isMobileAuthEnvironment,
+  resolveAuthUserEmail,
+} from './utils/authErrors';
 import { isAllowedOwnerUser } from './utils/firestoreSync';
 import { getProjectsMissingNextAction } from './utils/gtdLogic';
 import {
@@ -49,11 +55,18 @@ export default function App() {
   const [authReady, setAuthReady] = useState(false);
   const [cloudOwner, setCloudOwner] = useState<CloudOwner | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [canUseRedirectFallback, setCanUseRedirectFallback] = useState(false);
+  const [suggestedLocalhostUrl, setSuggestedLocalhostUrl] = useState<string | undefined>(
+    undefined
+  );
 
   useEffect(() => {
     void getRedirectResult(auth).catch((err) => {
-      if (err instanceof Error && err.message) {
-        setAuthError(err.message);
+      const formatted = formatGoogleAuthError(err);
+      if (!formatted.isCancelled && formatted.message) {
+        setAuthError(formatted.message);
+        setCanUseRedirectFallback(false);
+        setSuggestedLocalhostUrl(formatted.suggestedLocalhostUrl);
       }
     });
 
@@ -64,21 +77,21 @@ export default function App() {
         return;
       }
 
-      const email = (
-        user.email ||
-        user.providerData?.[0]?.email ||
-        ''
-      ).trim();
+      const email = resolveAuthUserEmail(user);
 
       if (!isAllowedOwnerUser(email, user.emailVerified)) {
         await signOut(auth);
         setCloudOwner(null);
         setAuthError('Please verify your Google account email to sign in.');
+        setCanUseRedirectFallback(false);
+        setSuggestedLocalhostUrl(undefined);
         setAuthReady(true);
         return;
       }
 
       setAuthError(null);
+      setCanUseRedirectFallback(false);
+      setSuggestedLocalhostUrl(undefined);
       setCloudOwner({
         uid: user.uid,
         email,
@@ -265,64 +278,73 @@ export default function App() {
   ]);
 
   const handleGoogleSignIn = async () => {
+    if (!isFirebaseConfigured) {
+      setAuthError(
+        'Firebase client configuration is missing. Update firebase-applet-config.json or set VITE_FIREBASE_* environment variables.'
+      );
+      return;
+    }
+
     setAuthError(null);
+    setCanUseRedirectFallback(false);
+    setSuggestedLocalhostUrl(undefined);
+
     try {
       const result = await signInWithPopup(auth, googleProvider);
       const user = result.user;
-      if (!isAllowedOwnerUser(user.email, user.emailVerified)) {
+      const email = resolveAuthUserEmail(user);
+      if (!isAllowedOwnerUser(email, user.emailVerified)) {
         await signOut(auth);
         setAuthError('Please verify your Google account email to sign in.');
       }
     } catch (error: unknown) {
-      const code =
-        typeof error === 'object' && error && 'code' in error
-          ? String((error as { code?: unknown }).code)
-          : '';
-      const isMobile =
-        typeof window !== 'undefined' &&
-        (window.innerWidth < 768 ||
-          /Android|iPhone|iPad|iPod/i.test(navigator.userAgent));
+      const formatted = formatGoogleAuthError(error);
+      if (formatted.isCancelled) {
+        return;
+      }
 
+      const inIframe = isEmbeddedIframe();
+      const isMobile = isMobileAuthEnvironment();
       if (
+        !inIframe &&
         isMobile &&
-        (code === 'auth/popup-blocked' ||
-          code === 'auth/operation-not-supported-in-this-environment')
+        formatted.suggestRedirect
       ) {
-        await signInWithRedirect(auth, googleProvider);
-        return;
-      }
-
-      if (
-        code === 'auth/popup-closed-by-user' ||
-        code === 'auth/cancelled-popup-request'
-      ) {
-        return;
-      }
-
-      if (code === 'auth/unauthorized-domain') {
-        const host =
-          typeof window !== 'undefined' ? window.location.hostname : '';
-        if (host === '127.0.0.1') {
-          const localhostUrl = window.location.href.replace(
-            '://127.0.0.1',
-            '://localhost'
-          );
-          setAuthError(
-            `127.0.0.1 is not an authorized Firebase domain. Open ${localhostUrl} instead, or add 127.0.0.1 in Firebase Console → Authentication → Settings → Authorized domains.`
-          );
-        } else {
-          setAuthError(
-            `Domain "${host || 'current host'}" is not authorized for Google Sign-In. Add it in Firebase Console → Authentication → Settings → Authorized domains.`
-          );
+        try {
+          await signInWithRedirect(auth, googleProvider);
+          return;
+        } catch (redirectError: unknown) {
+          const redirectFormatted = formatGoogleAuthError(redirectError);
+          if (!redirectFormatted.isCancelled) {
+            setAuthError(redirectFormatted.message);
+            setSuggestedLocalhostUrl(redirectFormatted.suggestedLocalhostUrl);
+          }
+          return;
         }
-        return;
       }
 
+      setAuthError(formatted.message);
+      setCanUseRedirectFallback(formatted.suggestRedirect);
+      setSuggestedLocalhostUrl(formatted.suggestedLocalhostUrl);
+    }
+  };
+
+  const handleGoogleRedirectSignIn = async () => {
+    if (isEmbeddedIframe()) {
       setAuthError(
-        error instanceof Error
-          ? error.message
-          : 'Sign-in failed. Please try again.'
+        'Redirect sign-in cannot run inside an embedded frame. Open the app in a new tab or allow pop-ups.'
       );
+      return;
+    }
+    setAuthError(null);
+    try {
+      await signInWithRedirect(auth, googleProvider);
+    } catch (error: unknown) {
+      const formatted = formatGoogleAuthError(error);
+      if (!formatted.isCancelled) {
+        setAuthError(formatted.message);
+        setSuggestedLocalhostUrl(formatted.suggestedLocalhostUrl);
+      }
     }
   };
 
@@ -498,7 +520,12 @@ export default function App() {
     return (
       <AuthGateScreen
         onSignIn={handleGoogleSignIn}
+        onSignInRedirect={
+          canUseRedirectFallback ? handleGoogleRedirectSignIn : undefined
+        }
         errorMessage={authError}
+        suggestedLocalhostUrl={suggestedLocalhostUrl}
+        isFirebaseConfigured={isFirebaseConfigured}
       />
     );
   }

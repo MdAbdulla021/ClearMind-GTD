@@ -1,15 +1,21 @@
 import { useState } from 'react';
-import { Cloud, ShieldAlert } from 'lucide-react';
+import { Cloud, ExternalLink, ShieldAlert } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface AuthGateScreenProps {
   onSignIn: () => Promise<void>;
+  onSignInRedirect?: () => Promise<void>;
   errorMessage: string | null;
+  suggestedLocalhostUrl?: string;
+  isFirebaseConfigured?: boolean;
 }
 
 export function AuthGateScreen({
   onSignIn,
+  onSignInRedirect,
   errorMessage,
+  suggestedLocalhostUrl,
+  isFirebaseConfigured = true,
 }: AuthGateScreenProps) {
   const [signingIn, setSigningIn] = useState(false);
 
@@ -17,6 +23,16 @@ export function AuthGateScreen({
     setSigningIn(true);
     try {
       await onSignIn();
+    } finally {
+      setSigningIn(false);
+    }
+  };
+
+  const handleRedirectClick = async () => {
+    if (!onSignInRedirect) return;
+    setSigningIn(true);
+    try {
+      await onSignInRedirect();
     } finally {
       setSigningIn(false);
     }
@@ -51,13 +67,38 @@ export function AuthGateScreen({
           </p>
         </div>
 
+        {!isFirebaseConfigured && (
+          <div
+            role="alert"
+            className="p-3.5 rounded-xl bg-[#FBBF24]/10 border border-[#FBBF24]/40 text-xs text-[#FBBF24] space-y-1.5"
+          >
+            <p className="font-semibold">Firebase setup required</p>
+            <p className="text-[#F5F5F5]/85">
+              Add your Firebase Web App credentials to{' '}
+              <span className="font-mono">firebase-applet-config.json</span> or{' '}
+              <span className="font-mono">VITE_FIREBASE_*</span> environment variables, and enable Google Sign-In in Firebase Authentication.
+            </p>
+          </div>
+        )}
+
         {errorMessage && (
           <div
             role="alert"
-            className="p-3.5 rounded-xl bg-[#FB7185]/10 border border-[#FB7185]/40 text-xs text-[#FB7185] flex items-start gap-2.5"
+            className="p-3.5 rounded-xl bg-[#FB7185]/10 border border-[#FB7185]/40 text-xs text-[#FB7185] space-y-2"
           >
-            <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
-            <span>{errorMessage}</span>
+            <div className="flex items-start gap-2.5">
+              <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+              <span className="break-words">{errorMessage}</span>
+            </div>
+            {suggestedLocalhostUrl && (
+              <a
+                href={suggestedLocalhostUrl}
+                className="inline-flex items-center gap-1.5 text-[#38BDF8] hover:underline font-medium"
+              >
+                <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Open {suggestedLocalhostUrl}</span>
+              </a>
+            )}
           </div>
         )}
 
@@ -65,7 +106,7 @@ export function AuthGateScreen({
           <button
             type="button"
             onClick={handleClick}
-            disabled={signingIn}
+            disabled={signingIn || !isFirebaseConfigured}
             className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-[#E5E5E5] border border-[#E5E5E5] text-[#000000] text-sm font-semibold hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 hover:text-[#F5F5F5] disabled:opacity-60 transition-colors flex items-center justify-center gap-2.5"
           >
             <svg
@@ -80,6 +121,17 @@ export function AuthGateScreen({
             </svg>
             <span>{signingIn ? 'Signing in...' : 'Sign in with Google'}</span>
           </button>
+
+          {onSignInRedirect && (
+            <button
+              type="button"
+              onClick={handleRedirectClick}
+              disabled={signingIn}
+              className="w-full min-h-[40px] px-3 py-2 rounded-xl bg-[#181818] border border-[#262626] text-xs font-medium text-[#A3A3A3] hover:text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 disabled:opacity-60 transition-colors"
+            >
+              Try redirect sign-in instead
+            </button>
+          )}
 
           <div className="flex justify-center pt-1">
             <PWAInstallButton variant="card" />

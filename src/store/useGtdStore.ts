@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   doc,
+  getDocFromServer,
   onSnapshot,
   serverTimestamp,
   setDoc,
   updateDoc,
 } from 'firebase/firestore';
 import { createEmptyGtdStore, createSeedGtdStore } from '../data/seedData';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import { buildFirestoreErrorInfo, db, OperationType } from '../firebase';
 import { useOnlineStatus } from '../hooks/usePWAInstall';
 import type {
   CalendarEvent,
@@ -119,47 +120,79 @@ export function useGtdStore(cloudOwner: CloudOwner | null) {
       setSyncError(null);
 
       try {
+        const updatePayload = {
+          version: clamped.version,
+          inbox: clamped.inbox,
+          nextActions: clamped.nextActions,
+          projects: clamped.projects,
+          calendar: clamped.calendar,
+          waitingFor: clamped.waitingFor,
+          someday: clamped.someday,
+          tickler: clamped.tickler,
+          reference: clamped.reference,
+          checklists: clamped.checklists,
+          horizons: clamped.horizons,
+          weeklyReview: clamped.weeklyReview,
+          updatedAt: serverTimestamp(),
+        };
+
+        const createPayload = {
+          ownerId: owner.uid,
+          ownerEmail: owner.email,
+          ...clamped,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+
         if (forceCreate || !docExistsInCloudRef.current) {
-          docExistsInCloudRef.current = true;
-          await setDoc(docRef, {
-            ownerId: owner.uid,
-            ownerEmail: owner.email,
-            ...clamped,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
+          try {
+            await setDoc(docRef, createPayload);
+            docExistsInCloudRef.current = true;
+          } catch (setErr) {
+            const setCode =
+              typeof setErr === 'object' && setErr && 'code' in setErr
+                ? String((setErr as { code?: unknown }).code)
+                : '';
+            if (setCode === 'permission-denied') {
+              const existingSnap = await getDocFromServer(docRef).catch(() => null);
+              if (existingSnap?.exists()) {
+                docExistsInCloudRef.current = true;
+                await updateDoc(docRef, updatePayload);
+              } else {
+                throw setErr;
+              }
+            } else {
+              throw setErr;
+            }
+          }
         } else {
-          await updateDoc(docRef, {
-            version: clamped.version,
-            inbox: clamped.inbox,
-            nextActions: clamped.nextActions,
-            projects: clamped.projects,
-            calendar: clamped.calendar,
-            waitingFor: clamped.waitingFor,
-            someday: clamped.someday,
-            tickler: clamped.tickler,
-            reference: clamped.reference,
-            checklists: clamped.checklists,
-            horizons: clamped.horizons,
-            weeklyReview: clamped.weeklyReview,
-            updatedAt: serverTimestamp(),
-          });
+          try {
+            await updateDoc(docRef, updatePayload);
+          } catch (updateErr) {
+            const updateCode =
+              typeof updateErr === 'object' && updateErr && 'code' in updateErr
+                ? String((updateErr as { code?: unknown }).code)
+                : '';
+            if (updateCode === 'not-found') {
+              docExistsInCloudRef.current = false;
+              await setDoc(docRef, createPayload);
+              docExistsInCloudRef.current = true;
+            } else {
+              throw updateErr;
+            }
+          }
         }
         setIsSaving(false);
       } catch (error) {
         const msg = error instanceof Error ? error.message : String(error);
+        const op =
+          forceCreate || !docExistsInCloudRef.current
+            ? OperationType.CREATE
+            : OperationType.UPDATE;
+        const errInfo = buildFirestoreErrorInfo(error, op, docPath);
         setIsSaving(false);
         setSyncError(msg);
-        if (
-          msg.toLowerCase().includes('permission') ||
-          msg.toLowerCase().includes('insufficient')
-        ) {
-          console.warn(
-            'Cloud Firestore sync denied; keeping data locally in browser cache:',
-            docPath,
-            msg
-          );
-        }
+        console.error('Firestore Error: ', JSON.stringify(errInfo));
       }
     },
     []
@@ -231,10 +264,11 @@ export function useGtdStore(cloudOwner: CloudOwner | null) {
       },
       (error) => {
         const msg = error instanceof Error ? error.message : String(error);
+        const errInfo = buildFirestoreErrorInfo(error, OperationType.GET, docPath);
         setSyncError(msg);
         // Keep workspace functional locally instead of crashing the app
         cloudInitializedRef.current = true;
-        console.warn('Firestore snapshot listener error:', docPath, msg);
+        console.error('Firestore Error: ', JSON.stringify(errInfo));
       }
     );
 

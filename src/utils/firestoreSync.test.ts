@@ -19,17 +19,17 @@ describe('firestoreSync pure helpers', () => {
 
     assert.equal(
       isAllowedOwnerUser(
-        'MMohamedAbdulla2005@gmail.com',
+        'Owner@Example.com',
         true,
-        'mmohamedabdulla2005@gmail.com'
+        'owner@example.com'
       ),
       true
     );
     assert.equal(
       isAllowedOwnerUser(
-        'someone.else@gmail.com',
+        'someone.else@example.com',
         true,
-        'mmohamedabdulla2005@gmail.com'
+        'owner@example.com'
       ),
       false
     );
@@ -58,7 +58,7 @@ describe('firestoreSync pure helpers', () => {
     const extracted = extractGtdStoreFromDoc({
       ...store,
       ownerId: 'uid123',
-      ownerEmail: 'mmohamedabdulla2005@gmail.com',
+      ownerEmail: 'owner@example.com',
     });
     assert.ok(extracted);
     assert.equal(extracted.version, 1);

@@ -3,6 +3,7 @@ import test from 'node:test';
 import { createEmptyGtdStore } from '../data/seedData.ts';
 import {
   findRecentlyEndedCalendarMeeting,
+  getEffectiveWeeklyReviewProgress,
   getEndowedWeeklyReviewChecks,
   parseWebShareParams,
   pickDailyDiscoveryItem,
@@ -158,4 +159,25 @@ test('parseWebShareParams handles PWA share_target Maps & web links', () => {
   assert.ok(shared);
   assert.equal(shared.detectedLocation, 'Ace Hardware');
   assert.equal(shared.sharedUrl, 'https://maps.google.com/?q=Ace+Hardware');
+});
+
+test('getEffectiveWeeklyReviewProgress unifies endowed and manual steps cleanly', () => {
+  const store = createEmptyGtdStore();
+  store.inbox.push({
+    id: 'inb_1',
+    text: 'Schedule dentist',
+    createdAtISO: '2026-03-10T10:00:00',
+  });
+  store.calendar.push({
+    id: 'cal_1',
+    title: 'Standup',
+    dateISO: '2026-03-10',
+    kind: 'appointment',
+  });
+  store.weeklyReview.completedStepIds = ['wr_loose_paper', 'wr_calendar'];
+
+  const progress = getEffectiveWeeklyReviewProgress(store);
+  assert.deepEqual(progress.endowedStepIds, ['wr_calendar']);
+  assert.equal(progress.completedCount, 2);
+  assert.equal(progress.percent, 20);
 });

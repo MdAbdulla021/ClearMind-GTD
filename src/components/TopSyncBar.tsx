@@ -79,14 +79,14 @@ export function TopSyncBar({
             type="button"
             onClick={onOpenSearch}
             aria-label="Search tasks, projects, contexts, reference, or places"
-            className="flex-1 max-w-md min-h-[34px] px-3 rounded-full bg-[#0D0D0D] border border-[#262626] hover:border-[#38BDF8] text-xs text-[#A3A3A3] hover:text-[#F5F5F5] transition-colors flex items-center justify-between gap-2 min-w-0"
+            title="Search workspace (/)"
+            className="sm:flex-1 sm:max-w-md min-h-[34px] min-w-[34px] px-2.5 sm:px-3 rounded-full bg-[#0D0D0D] border border-[#262626] hover:border-[#38BDF8] text-xs text-[#A3A3A3] hover:text-[#F5F5F5] transition-colors flex items-center justify-center sm:justify-between gap-2 min-w-0 shrink-0 sm:shrink"
           >
             <span className="flex items-center gap-2 min-w-0">
               <Search className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" aria-hidden="true" />
               <span className="truncate hidden sm:inline">
                 Search tasks, projects, @contexts, reference, or places...
               </span>
-              <span className="truncate sm:hidden">Search GTD...</span>
             </span>
             <kbd className="hidden md:inline-block px-1.5 py-0.5 rounded bg-[#141414] border border-[#262626] text-[10px] font-mono text-[#A3A3A3] shrink-0">
               /

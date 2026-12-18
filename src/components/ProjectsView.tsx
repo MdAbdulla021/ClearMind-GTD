@@ -1078,7 +1078,7 @@ export function ProjectsView({
                             naturalPlan: { nextActionsDraft: e.target.value },
                           })
                         }
-                        placeholder="Key immediate actions to move moving parts forward"
+                        placeholder="Key immediate actions to move parts forward"
                         className="w-full min-h-[42px] px-3.5 py-2 rounded-xl bg-[#000000] border border-[#262626] text-sm text-[#F5F5F5]"
                       />
                     </div>

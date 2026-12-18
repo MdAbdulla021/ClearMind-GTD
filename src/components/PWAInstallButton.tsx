@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { CheckCircle2, Download, Share, Smartphone, WifiOff, X } from 'lucide-react';
 import { useOnlineStatus, usePWAInstall } from '../hooks/usePWAInstall';
 
@@ -10,6 +10,18 @@ export function PWAInstallButton({
   const { canPromptInstall, isInstalled, isIOS, promptInstall } =
     usePWAInstall();
   const [showGuide, setShowGuide] = useState(false);
+
+  useEffect(() => {
+    if (!showGuide) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setShowGuide(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [showGuide]);
 
   if (isInstalled) {
     if (variant === 'card') {
@@ -61,6 +73,9 @@ export function PWAInstallButton({
           role="dialog"
           aria-modal="true"
           aria-labelledby="pwa-install-guide-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowGuide(false);
+          }}
         >
           <div className="w-full max-w-md rounded-2xl bg-[#0D0D0D] border border-[#262626] p-5 space-y-4 shadow-2xl">
             <div className="flex items-start justify-between gap-3">
@@ -104,6 +119,10 @@ export function PWAInstallButton({
                 <li className="p-3 rounded-xl bg-[#000000] border border-[#262626]">
                   <span className="font-semibold text-[#E5E5E5]">Android (Chrome):</span>{' '}
                   Tap the browser menu (⋮) and choose <strong className="text-[#F5F5F5]">Add to Home screen</strong> or <strong className="text-[#F5F5F5]">Install app</strong>.
+                </li>
+                <li className="p-3 rounded-xl bg-[#000000] border border-[#262626]">
+                  <span className="font-semibold text-[#E5E5E5]">iPhone / iPad (Safari on iOS):</span>{' '}
+                  Tap the <strong className="text-[#F5F5F5]">Share</strong> button in Safari&apos;s toolbar and choose <strong className="text-[#F5F5F5]">Add to Home Screen</strong>.
                 </li>
               </ol>
             )}

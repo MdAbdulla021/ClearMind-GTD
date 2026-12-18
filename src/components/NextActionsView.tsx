@@ -247,7 +247,7 @@ export function NextActionsView({
       {/* Horizontal 1-Tap Context & Criteria Chips (Google Maps style) */}
       <div className="space-y-2.5">
         <div
-          className="flex items-center gap-1.5 overflow-x-auto pb-1"
+          className="flex flex-wrap items-center gap-1.5"
           role="group"
           aria-label="Filter next actions by context"
         >
@@ -344,7 +344,7 @@ export function NextActionsView({
         {/* Frequent @Errands Places Strip */}
         {(selectedContext === '@Errands' || selectedContext === 'ALL') &&
           frequentPlaces.length > 0 && (
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+            <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-[11px] text-[#A3A3A3] shrink-0 flex items-center gap-1 mr-1">
                 <MapPin className="w-3 h-3" aria-hidden="true" />
                 Places:
@@ -569,6 +569,40 @@ export function NextActionsView({
                   value={agendaPerson}
                   onChange={(e) => setAgendaPerson(e.target.value)}
                   placeholder="Maya (1:1)"
+                  className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-[#000000] border border-[#262626] text-xs text-[#F5F5F5]"
+                />
+              </div>
+            )}
+
+            {context !== '@Calls' && context !== '@Errands' && context !== '@Agendas' && (
+              <div>
+                <label htmlFor="na-place-opt" className="block text-xs text-[#A3A3A3] mb-1">
+                  Place / location (optional)
+                </label>
+                <div className="flex flex-wrap gap-1 mb-1.5">
+                  {frequentPlaces.map((place) => (
+                    <button
+                      key={place}
+                      type="button"
+                      onClick={() =>
+                        setErrandLocation((prev) => (prev === place ? '' : place))
+                      }
+                      className={`px-2.5 py-1 rounded-full border text-[11px] font-medium ${
+                        errandLocation === place
+                          ? 'bg-[#E5E5E5] border-[#E5E5E5] text-[#000000]'
+                          : 'bg-[#141414] border-[#262626] text-[#A3A3A3]'
+                      }`}
+                    >
+                      {place}
+                    </button>
+                  ))}
+                </div>
+                <input
+                  id="na-place-opt"
+                  type="text"
+                  value={errandLocation}
+                  onChange={(e) => setErrandLocation(e.target.value)}
+                  placeholder="Optional place (e.g., Home, Office)"
                   className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-[#000000] border border-[#262626] text-xs text-[#F5F5F5]"
                 />
               </div>
@@ -851,43 +885,45 @@ export function NextActionsView({
                                         action.priority.slice(1)}{' '}
                                       priority
                                     </span>
-                                    {action.errandLocation && (
-                                      <>
-                                        <span aria-hidden="true">·</span>
-                                        <a
-                                          href={buildGoogleMapsDirectionsUrl(
-                                            action.errandLocation
-                                          )}
-                                          target="_blank"
-                                          rel="noopener noreferrer"
-                                          data-action-hover="link"
-                                          className="inline-flex items-center gap-1 text-[#38BDF8] hover:underline"
-                                        >
-                                          <Navigation className="w-3 h-3" aria-hidden="true" />
-                                          <span>Open Maps</span>
-                                        </a>
-                                      </>
-                                    )}
-                                    {ctx === '@Agendas' && (
-                                      <>
-                                        <span aria-hidden="true">·</span>
-                                        <a
-                                          href={buildGmailComposeUrl({
-                                            subject: action.title,
-                                            body: action.agendaPerson
-                                              ? `Hi ${action.agendaPerson}, agenda item: ${action.title}`
-                                              : action.title,
-                                          })}
-                                          target="_blank"
-                                          rel="noopener noreferrer"
-                                          data-action-hover="link"
-                                          className="inline-flex items-center gap-1 text-[#38BDF8] hover:underline"
-                                        >
-                                          <Mail className="w-3 h-3" aria-hidden="true" />
-                                          <span>Gmail</span>
-                                        </a>
-                                      </>
-                                    )}
+                                    {action.errandLocation &&
+                                      subLabel === 'General Errands' && (
+                                        <>
+                                          <span aria-hidden="true">·</span>
+                                          <a
+                                            href={buildGoogleMapsDirectionsUrl(
+                                              action.errandLocation
+                                            )}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            data-action-hover="link"
+                                            className="inline-flex items-center gap-1 text-[#38BDF8] hover:underline"
+                                          >
+                                            <Navigation className="w-3 h-3" aria-hidden="true" />
+                                            <span>Open Maps</span>
+                                          </a>
+                                        </>
+                                      )}
+                                    {ctx === '@Agendas' &&
+                                      subLabel === 'General Agendas' && (
+                                        <>
+                                          <span aria-hidden="true">·</span>
+                                          <a
+                                            href={buildGmailComposeUrl({
+                                              subject: action.title,
+                                              body: action.agendaPerson
+                                                ? `Hi ${action.agendaPerson}, agenda item: ${action.title}`
+                                                : action.title,
+                                            })}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            data-action-hover="link"
+                                            className="inline-flex items-center gap-1 text-[#38BDF8] hover:underline"
+                                          >
+                                            <Mail className="w-3 h-3" aria-hidden="true" />
+                                            <span>Gmail</span>
+                                          </a>
+                                        </>
+                                      )}
                                     {project && (
                                       <>
                                         <span aria-hidden="true">·</span>
@@ -943,12 +979,17 @@ export function NextActionsView({
       </div>
 
       {/* Completed Actions */}
-      {showCompleted && completedActions.length > 0 && (
+      {showCompleted && (
         <section className="space-y-2.5 pt-2">
           <h2 className="text-sm font-semibold text-[#A3A3A3] px-1">
             Completed ({completedActions.length})
           </h2>
-          <div className="rounded-2xl bg-[#0D0D0D] border border-[#262626] divide-y divide-[#262626] overflow-hidden">
+          {completedActions.length === 0 ? (
+            <div className="px-4 py-5 rounded-2xl bg-[#0D0D0D] border border-[#262626] text-xs text-[#A3A3A3]">
+              No completed actions yet. Complete an open Next Action to log it here.
+            </div>
+          ) : (
+            <div className="rounded-2xl bg-[#0D0D0D] border border-[#262626] divide-y divide-[#262626] overflow-hidden">
             {completedActions.map((action) => {
               const deleting = isDeleting(action.id);
               const completing = isCompleting(action.id);
@@ -1006,7 +1047,8 @@ export function NextActionsView({
                 </div>
               );
             })}
-          </div>
+            </div>
+          )}
         </section>
       )}
 

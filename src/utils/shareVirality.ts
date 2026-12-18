@@ -5,6 +5,7 @@ export interface ShareStats {
   activeProjects?: number;
   reviewStepsCompleted?: number;
   totalReviewSteps?: number;
+  hideActivityStats?: boolean;
 }
 
 export interface ShareContent {
@@ -81,9 +82,11 @@ export function buildSocialIntentUrls(content: ShareContent): {
   const encodedUrl = encodeURIComponent(content.url);
   const encodedText = encodeURIComponent(content.shareText);
   const encodedCombined = encodeURIComponent(`${content.shareText} ${content.url}`);
-  const encodedTitle = encodeURIComponent(
-    `${content.headline} — ClearMind GTD (Open-Source GTD Workspace)`
-  );
+  const rawTitle =
+    content.headline === 'ClearMind GTD'
+      ? 'ClearMind GTD — Free, Open-Source Voice & Offline GTD Workspace'
+      : `${content.headline} — ClearMind GTD (Open-Source GTD Workspace)`;
+  const encodedTitle = encodeURIComponent(rawTitle);
 
   return {
     x: `https://twitter.com/intent/tweet?text=${encodedText}&url=${encodedUrl}`,
@@ -179,26 +182,32 @@ export async function renderMilestoneCardPng(
   ctx.font = '400 28px "DM Sans", system-ui, sans-serif';
   ctx.fillText(content.subtitle, 124, 290);
 
-  // Stats row
-  const statBoxes: Array<{ label: string; value: string }> = [
-    {
-      label: 'ACTIONS COMPLETED',
-      value: String(Math.max(0, stats.completedActions ?? 0)),
-    },
-    {
-      label: 'ACTIVE PROJECTS',
-      value: String(Math.max(0, stats.activeProjects ?? 0)),
-    },
-    {
-      label: 'STATUS',
-      value:
-        content.kind === 'inbox-zero'
-          ? 'INBOX ZERO'
-          : content.kind === 'weekly-review'
-          ? 'REVIEWED'
-          : 'CALM FOCUS',
-    },
-  ];
+  // Stats row (omitted pre-login on public landing page so no placeholder 0s appear)
+  const statBoxes: Array<{ label: string; value: string }> = stats.hideActivityStats
+    ? [
+        { label: 'VOICE CAPTURE', value: 'READY' },
+        { label: 'OFFLINE PWA', value: 'SYNC' },
+        { label: 'WORKFLOW', value: 'GTD 5-STEP' },
+      ]
+    : [
+        {
+          label: 'ACTIONS COMPLETED',
+          value: String(Math.max(0, stats.completedActions ?? 0)),
+        },
+        {
+          label: 'ACTIVE PROJECTS',
+          value: String(Math.max(0, stats.activeProjects ?? 0)),
+        },
+        {
+          label: 'STATUS',
+          value:
+            content.kind === 'inbox-zero'
+              ? 'INBOX ZERO'
+              : content.kind === 'weekly-review'
+              ? 'REVIEWED'
+              : 'CALM FOCUS',
+        },
+      ];
 
   statBoxes.forEach((item, idx) => {
     const bx = 124 + idx * 326;

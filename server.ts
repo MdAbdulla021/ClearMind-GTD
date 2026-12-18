@@ -1,16 +1,19 @@
 import 'dotenv/config';
 import express, { type Request, type Response } from 'express';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import { GoogleGenAI } from '@google/genai';
 
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
+const CLARIFY_TIMEOUT_MS = 6500;
 
 interface ClarifyRequestBody {
   text?: unknown;
   notes?: unknown;
   activeProjects?: unknown;
+  projects?: unknown;
   frequentPlaces?: unknown;
 }
 
@@ -208,17 +211,22 @@ async function startServer() {
       return;
     }
 
-    const activeProjects = Array.isArray(body.activeProjects)
+    const rawProjects = Array.isArray(body.activeProjects)
       ? body.activeProjects
-          .slice(0, 20)
-          .map((p) => {
-            if (p && typeof p === 'object' && 'title' in p) {
-              return String((p as { title?: unknown }).title || '').trim();
-            }
-            return '';
-          })
-          .filter(Boolean)
+      : Array.isArray(body.projects)
+      ? body.projects
       : [];
+
+    const activeProjects = rawProjects
+      .slice(0, 20)
+      .map((p) => {
+        if (typeof p === 'string') return p.trim();
+        if (p && typeof p === 'object' && 'title' in p) {
+          return String((p as { title?: unknown }).title || '').trim();
+        }
+        return '';
+      })
+      .filter(Boolean);
 
     const frequentPlaces = Array.isArray(body.frequentPlaces)
       ? body.frequentPlaces
@@ -244,18 +252,29 @@ async function startServer() {
           : '',
       ].filter(Boolean);
 
-      const interaction = await ai.interactions.create({
-        model: 'gemini-4-hydrogen',
-        system_instruction:
-          'You are a calm, practical Getting Things Done (GTD) clarify assistant. Turn vague captured thoughts or voice transcripts into concrete, verb-first physical Next Actions, or cleanly identify non-actionable Reference, Someday/Maybe, or Tickler items. Keep suggestions concise, realistic, and respectful of the user’s autonomy.',
-        input: promptParts.join('\n'),
-        generation_config: { thinking_level: 'low' },
-        response_format: {
-          type: 'text',
-          mime_type: 'application/json',
-          schema: CLARIFY_RESPONSE_SCHEMA,
-        },
-        store: false,
+      let timeoutId: ReturnType<typeof setTimeout> | undefined;
+      const interaction = await Promise.race([
+        ai.interactions.create({
+          model: 'gemini-4-hydrogen',
+          system_instruction:
+            'You are a calm, practical Getting Things Done (GTD) clarify assistant. Turn vague captured thoughts or voice transcripts into concrete, verb-first physical Next Actions, or cleanly identify non-actionable Reference, Someday/Maybe, or Tickler items. Keep suggestions concise, realistic, and respectful of the user’s autonomy.',
+          input: promptParts.join('\n'),
+          generation_config: { thinking_level: 'low' },
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: CLARIFY_RESPONSE_SCHEMA,
+          },
+          store: false,
+        }),
+        new Promise<never>((_, reject) => {
+          timeoutId = setTimeout(
+            () => reject(new Error('AI Clarify Assist request timed out.')),
+            CLARIFY_TIMEOUT_MS
+          );
+        }),
+      ]).finally(() => {
+        if (timeoutId) clearTimeout(timeoutId);
       });
 
       const rawOutput = interaction.output_text?.trim();
@@ -277,10 +296,17 @@ async function startServer() {
     }
   });
 
+  const httpServer = http.createServer(app);
+
   if (!IS_PROD) {
+    const disableHmr = process.env.DISABLE_HMR === 'true';
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        ws: disableHmr ? false : { server: httpServer },
+        hmr: disableHmr ? false : true,
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -297,7 +323,7 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`ClearMind GTD server listening on http://0.0.0.0:${PORT}`);
   });
 }

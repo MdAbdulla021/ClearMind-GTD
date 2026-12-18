@@ -11,6 +11,7 @@ import type {
   TimeEstimate,
   WaitingForItem,
 } from '../types/gtd';
+import { WEEKLY_REVIEW_STEPS } from '../data/gtdConstants';
 import {
   type ActionFilterCriteria,
   filterAndSortNextActions,
@@ -207,6 +208,27 @@ export function getEndowedWeeklyReviewChecks(store: GtdStore): string[] {
     autoIds.push('wr_calendar');
   }
   return autoIds;
+}
+
+/**
+ * Single source of truth for Weekly Review step count and percentage across
+ * Today Focus Rings, More GTD Tools cards, and the Guided Weekly Review view.
+ */
+export function getEffectiveWeeklyReviewProgress(store: GtdStore): {
+  endowedStepIds: string[];
+  completedCount: number;
+  totalCount: number;
+  percent: number;
+} {
+  const endowedStepIds = getEndowedWeeklyReviewChecks(store);
+  const merged = new Set([
+    ...(store.weeklyReview?.completedStepIds || []),
+    ...endowedStepIds,
+  ]);
+  const totalCount = WEEKLY_REVIEW_STEPS.length;
+  const completedCount = merged.size;
+  const percent = totalCount > 0 ? Math.round((completedCount / totalCount) * 100) : 0;
+  return { endowedStepIds, completedCount, totalCount, percent };
 }
 
 /**

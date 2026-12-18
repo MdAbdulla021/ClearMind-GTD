@@ -5,6 +5,7 @@ import {
   buildGoogleMapsDirectionsUrl,
   buildGoogleMapsUrl,
   buildTelHref,
+  isPhysicalLocation,
   parseGoogleDriveLink,
   parseGoogleMapsShareOrText,
 } from './googleLinks.ts';
@@ -71,4 +72,13 @@ test('parseGoogleDriveLink classifies Docs, Sheets, Slides, Drive, and general U
   assert.equal(drive?.kind, 'drive');
 
   assert.equal(parseGoogleDriveLink('javascript:alert(1)'), null);
+});
+
+test('isPhysicalLocation distinguishes physical places from virtual meetings and rooms', () => {
+  assert.equal(isPhysicalLocation('Main St Plaza'), true);
+  assert.equal(isPhysicalLocation('123 Maple Ave, Austin'), true);
+  assert.equal(isPhysicalLocation('Room 4B / Meet'), false);
+  assert.equal(isPhysicalLocation('Zoom'), false);
+  assert.equal(isPhysicalLocation('https://meet.google.com/abc-defg-hij'), false);
+  assert.equal(isPhysicalLocation('   '), false);
 });

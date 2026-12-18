@@ -13,6 +13,7 @@ import { PWAInstallButton } from './PWAInstallButton';
 
 interface NavigationProps {
   activeTab: TabId;
+  activeMoreSection?: MoreSectionId;
   onSelectTab: (tab: TabId) => void;
   onOpenCapture: () => void;
   onOpenVoiceCapture: () => void;
@@ -39,6 +40,7 @@ const NAV_ITEMS: Array<{
 
 export function DesktopSidebar({
   activeTab,
+  activeMoreSection,
   onSelectTab,
   onOpenCapture,
   onOpenVoiceCapture,
@@ -52,14 +54,14 @@ export function DesktopSidebar({
 }: NavigationProps) {
   return (
     <aside className="hidden md:flex md:w-64 md:flex-col md:fixed md:inset-y-0 bg-[#0D0D0D] border-r border-[#262626]">
-      <div className="flex items-center justify-between px-6 py-5 border-b border-[#262626]">
+      <div className="flex items-center justify-between px-5 py-3 border-b border-[#262626]">
         <div className="flex items-center gap-2.5 min-w-0">
           <img
             src="/favicon.ico"
             alt="ClearMind GTD"
-            className="w-7 h-7 rounded-lg object-cover shrink-0 border border-[#262626]"
+            className="w-6 h-6 rounded-lg object-cover shrink-0 border border-[#262626]"
           />
-          <span className="text-lg font-semibold tracking-tight text-[#F5F5F5] whitespace-nowrap">
+          <span className="text-base font-semibold tracking-tight text-[#F5F5F5] whitespace-nowrap">
             ClearMind GTD
           </span>
         </div>
@@ -69,18 +71,18 @@ export function DesktopSidebar({
             onClick={onLockNow}
             aria-label="Lock workspace"
             title="Lock workspace"
-            className="min-w-[36px] min-h-[36px] rounded-lg bg-[#181818] border border-[#262626] text-[#A3A3A3] hover:text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 flex items-center justify-center transition-colors"
+            className="min-w-[34px] min-h-[34px] rounded-lg bg-[#181818] border border-[#262626] text-[#A3A3A3] hover:text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 flex items-center justify-center transition-colors"
           >
             <Lock className="w-4 h-4" aria-hidden="true" />
           </button>
         )}
       </div>
 
-      <div className="px-4 pt-5 pb-3 space-y-2">
+      <div className="px-3.5 pt-2.5 pb-1.5 space-y-1.5">
         <button
           type="button"
           onClick={onOpenCapture}
-          className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-[#181818] border border-[#262626] text-[#F5F5F5] font-medium text-sm flex items-center justify-between hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#38BDF8]"
+          className="w-full min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#181818] border border-[#262626] text-[#F5F5F5] font-medium text-sm flex items-center justify-between hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#38BDF8]"
         >
           <span className="flex items-center gap-2 whitespace-nowrap">
             <Plus className="w-4 h-4 text-[#E5E5E5] stroke-[2.5]" aria-hidden="true" />
@@ -94,7 +96,7 @@ export function DesktopSidebar({
         <button
           type="button"
           onClick={onOpenVoiceCapture}
-          className="w-full min-h-[40px] px-4 py-2 rounded-xl bg-[#000000] border border-[#262626] text-[#A3A3A3] hover:text-[#F5F5F5] font-medium text-xs flex items-center justify-between hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#38BDF8]"
+          className="w-full min-h-[34px] px-3.5 py-1 rounded-xl bg-[#000000] border border-[#262626] text-[#A3A3A3] hover:text-[#F5F5F5] font-medium text-xs flex items-center justify-between hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#38BDF8]"
         >
           <span className="flex items-center gap-2 whitespace-nowrap">
             <Mic className="w-3.5 h-3.5 text-[#E5E5E5]" aria-hidden="true" />
@@ -106,7 +108,7 @@ export function DesktopSidebar({
         </button>
       </div>
 
-      <nav aria-label="Primary navigation" className="flex-1 px-3 py-2 space-y-1 overflow-y-auto">
+      <nav aria-label="Primary navigation" className="flex-1 px-3 py-1 space-y-0.5 overflow-y-auto">
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
           const isActive = activeTab === item.id;
@@ -125,7 +127,7 @@ export function DesktopSidebar({
               type="button"
               onClick={() => onSelectTab(item.id)}
               aria-current={isActive ? 'page' : undefined}
-              className={`w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border flex items-center justify-between text-sm font-medium transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#38BDF8] ${
+              className={`w-full min-h-[36px] px-3.5 py-1.5 rounded-xl border flex items-center justify-between text-sm font-medium transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#38BDF8] ${
                 isActive
                   ? 'bg-[#38BDF8]/15 border-[#38BDF8] text-[#F5F5F5]'
                   : 'border-transparent text-[#A3A3A3] hover:text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10'
@@ -162,8 +164,8 @@ export function DesktopSidebar({
           );
         })}
 
-        <div className="pt-5 mt-4 border-t border-[#262626]">
-          <p className="px-3.5 pb-2 text-xs font-medium text-[#A3A3A3]">
+        <div className="pt-2 mt-1.5 border-t border-[#262626]">
+          <p className="px-3.5 pb-1 text-[10px] font-medium uppercase tracking-wider text-[#A3A3A3]/80">
             GTD Tools
           </p>
           <div className="space-y-0.5">
@@ -172,34 +174,42 @@ export function DesktopSidebar({
                 ['waiting', 'Waiting For'],
                 ['someday', 'Someday / Maybe'],
                 ['tickler', '43-Folder Tickler'],
+                ['reference', 'Reference (A–Z)'],
+                ['checklists', 'Checklists'],
                 ['review', 'Weekly Review'],
                 ['horizons', 'Six Horizons'],
                 ['settings', 'Backup, Sync & Privacy'],
               ] as Array<[MoreSectionId, string]>
-            ).map(([section, label]) => (
-              <button
-                key={section}
-                type="button"
-                onClick={() => {
-                  onSelectMoreSection(section);
-                  onSelectTab('more');
-                }}
-                className="w-full min-h-[40px] px-3.5 py-2 rounded-lg border border-transparent text-left text-xs font-medium text-[#A3A3A3] hover:text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 transition-colors whitespace-nowrap"
-              >
-                {label}
-              </button>
-            ))}
+            ).map(([section, label]) => {
+              const isToolActive =
+                activeTab === 'more' && activeMoreSection === section;
+              return (
+                <button
+                  key={section}
+                  type="button"
+                  onClick={() => onSelectMoreSection(section)}
+                  aria-current={isToolActive ? 'page' : undefined}
+                  className={`w-full min-h-[28px] px-3.5 py-1 rounded-lg border text-left text-xs font-medium transition-colors whitespace-nowrap ${
+                    isToolActive
+                      ? 'bg-[#38BDF8]/15 border-[#38BDF8] text-[#38BDF8]'
+                      : 'border-transparent text-[#A3A3A3] hover:text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10'
+                  }`}
+                >
+                  {label}
+                </button>
+              );
+            })}
           </div>
         </div>
       </nav>
 
-      <div className="p-4 border-t border-[#262626] space-y-2">
+      <div className="p-2.5 border-t border-[#262626] space-y-1.5">
         <PWAInstallButton variant="compact" />
         {inboxCount > 0 && (
           <button
             type="button"
             onClick={onOpenProcess}
-            className="w-full min-h-[40px] px-3 py-2 rounded-xl bg-[#181818] border border-[#262626] text-xs font-medium text-[#F5F5F5] flex items-center justify-between hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 transition-colors"
+            className="w-full min-h-[38px] px-3 py-1.5 rounded-xl bg-[#181818] border border-[#262626] text-xs font-medium text-[#F5F5F5] flex items-center justify-between hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 transition-colors"
           >
             <span className="whitespace-nowrap">Process Inbox ({inboxCount})</span>
             <kbd className="font-mono text-[11px] text-[#A3A3A3]">P</kbd>

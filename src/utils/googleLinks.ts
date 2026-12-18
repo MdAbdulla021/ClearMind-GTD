@@ -15,6 +15,34 @@ export function buildGoogleMapsDirectionsUrl(destination: string): string {
   )}`;
 }
 
+const VIRTUAL_LOCATION_PATTERN =
+  /\b(zoom|google meet|meet\.google|meet|teams|webex|facetime|skype|discord|huddle|virtual|online|remote|phone|call|video call)\b|^https?:\/\//i;
+const INTERNAL_ROOM_ONLY_PATTERN =
+  /^(room|conf(?:erence)?\s*room|desk|floor|booth)\s+[a-z0-9-]+$/i;
+
+/**
+ * Returns true when an event location likely identifies a real-world physical
+ * place where Maps directions make sense, filtering out virtual links/rooms.
+ */
+export function isPhysicalLocation(location?: string): boolean {
+  const trimmed = (location || '').trim();
+  if (!trimmed) return false;
+  if (VIRTUAL_LOCATION_PATTERN.test(trimmed)) return false;
+  const segments = trimmed
+    .split(/[/|·•]/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (
+    segments.length > 0 &&
+    segments.every(
+      (seg) => VIRTUAL_LOCATION_PATTERN.test(seg) || INTERNAL_ROOM_ONLY_PATTERN.test(seg)
+    )
+  ) {
+    return false;
+  }
+  return !INTERNAL_ROOM_ONLY_PATTERN.test(trimmed);
+}
+
 export function parseGoogleMapsShareOrText(input: string): {
   isMapsLink: boolean;
   placeName?: string;

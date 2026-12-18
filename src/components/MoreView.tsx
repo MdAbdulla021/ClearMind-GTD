@@ -20,7 +20,10 @@ import type {
   VoiceNoteMeta,
 } from '../types/gtd';
 import type { SyncStatusBadge } from '../utils/firestoreSync';
-import type { HookReminderSchedule } from '../utils/hookEngine';
+import {
+  getEffectiveWeeklyReviewProgress,
+  type HookReminderSchedule,
+} from '../utils/hookEngine';
 import { getProjectsMissingNextAction } from '../utils/gtdLogic';
 import { ChecklistsPanel } from './more/ChecklistsPanel';
 import { HorizonsPanel } from './more/HorizonsPanel';
@@ -121,6 +124,7 @@ export function MoreView(props: MoreViewProps) {
 
   const openWaitingCount = store.waitingFor.filter((w) => !w.completed).length;
   const pendingTicklerCount = store.tickler.filter((t) => !t.surfacedOnISO).length;
+  const reviewProgress = getEffectiveWeeklyReviewProgress(store);
   const missingActionsCount = getProjectsMissingNextAction(
     store.projects,
     store.nextActions
@@ -186,7 +190,7 @@ export function MoreView(props: MoreViewProps) {
       id: 'review',
       title: 'Guided Weekly Review',
       subtitle: 'Step-by-step Clean, Clear, Current & Complete',
-      meta: `${store.weeklyReview.completedStepIds.length}/10 steps`,
+      meta: `${reviewProgress.completedCount}/${reviewProgress.totalCount} steps`,
       accent: 'text-[#34D399]',
       icon: BookOpen,
     },

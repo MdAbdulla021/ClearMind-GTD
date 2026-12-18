@@ -19,7 +19,6 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { WEEKLY_REVIEW_STEPS } from '../data/gtdConstants';
 import type { GoogleSyncRunState } from '../hooks/useGoogleIntegrations';
 import { useActionFeedback } from '../hooks/useActionFeedback';
 import type {
@@ -43,6 +42,7 @@ import {
   buildGmailComposeUrl,
   buildGoogleMapsDirectionsUrl,
   buildTelHref,
+  isPhysicalLocation,
 } from '../utils/googleLinks';
 import {
   FOUR_CRITERIA_CONTEXTS,
@@ -54,7 +54,7 @@ import {
 } from '../utils/gtdLogic';
 import {
   findRecentlyEndedCalendarMeeting,
-  getEndowedWeeklyReviewChecks,
+  getEffectiveWeeklyReviewProgress,
   getInboxZeroReflection,
   pickDailyDiscoveryItem,
   selectBestNextAction,
@@ -240,14 +240,10 @@ export function TodayView({
     [inbox, nextActions, projects, calendar, waitingFor, someday, tickler, weeklyReview]
   );
 
-  const weeklyReviewPercent = useMemo(() => {
-    const endowed = getEndowedWeeklyReviewChecks(miniStoreSnapshot);
-    const merged = new Set([
-      ...(weeklyReview?.completedStepIds || []),
-      ...endowed,
-    ]);
-    return Math.round((merged.size / WEEKLY_REVIEW_STEPS.length) * 100);
-  }, [miniStoreSnapshot, weeklyReview?.completedStepIds]);
+  const weeklyReviewPercent = useMemo(
+    () => getEffectiveWeeklyReviewProgress(miniStoreSnapshot).percent,
+    [miniStoreSnapshot]
+  );
 
   const recentMeeting = useMemo(
     () =>
@@ -368,8 +364,8 @@ export function TodayView({
       </header>
 
       {/* INSTAGRAM STORIES-STYLE FOCUS STRIP */}
-      <section aria-label="Quick focus rings" className="-mx-4 px-4 sm:mx-0 sm:px-0">
-        <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+      <section aria-label="Quick focus rings">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => (inbox.length > 0 ? onStartProcess() : onGoToInbox())}
@@ -671,7 +667,7 @@ export function TodayView({
 
       {/* HARD LANDSCAPE CALENDAR */}
       <section aria-labelledby="hard-landscape-heading" className="space-y-4">
-        <div className="flex flex-wrap items-start sm:items-center justify-between gap-3">
+        <div className="space-y-2.5">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <h2
@@ -693,7 +689,7 @@ export function TodayView({
               Time-specific appointments, day-specific actions, and day-specific info.
             </p>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2">
             <GoogleSyncActionChip
               connected={googleConnected}
               connecting={googleConnecting}
@@ -743,7 +739,7 @@ export function TodayView({
                       setCalTitle(e.target.value);
                       if (calError) setCalError('');
                     }}
-                    placeholder="e.g., 14:00 Client architecture review"
+                    placeholder="e.g., Client architecture review"
                     className="flex-1 min-h-[44px] px-3.5 py-2 rounded-xl bg-[#000000] border border-[#262626] text-sm text-[#F5F5F5] placeholder-[#A3A3A3]/60 focus:outline-none focus:border-[#FB7185]"
                   />
                   <VoiceMicButton
@@ -884,7 +880,7 @@ export function TodayView({
                             <span>{ev.location}</span>
                           </span>
                         )}
-                        {ev.location && (
+                        {ev.location && isPhysicalLocation(ev.location) && (
                           <a
                             href={buildGoogleMapsDirectionsUrl(ev.location)}
                             target="_blank"
@@ -992,7 +988,7 @@ export function TodayView({
 
         {/* Desktop Inline Google-Maps Style Filter Strips */}
         <div className="hidden md:block p-4 rounded-2xl bg-[#0D0D0D] border border-[#262626] space-y-3">
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1" role="group" aria-label="Filter by context">
+          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter by context">
             <button
               type="button"
               onClick={() => setSelectedContext('ALL')}
@@ -1244,7 +1240,7 @@ export function TodayView({
             </p>
             <p className="text-xs text-[#A3A3A3]">{dailyDiscovery.subtitle}</p>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0 pr-0 sm:pr-2">
             <button
               type="button"
               onClick={() => setDiscoveryOffset((n) => n + 1)}

@@ -2,10 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import {
   Bell,
   Calendar,
-  CheckSquare,
   Cloud,
   Download,
   ExternalLink,
+  ListTodo,
   Lock,
   LogOut,
   MapPin,
@@ -485,7 +485,7 @@ export function SettingsPanel({
               />
               <div>
                 <span className="block text-xs font-semibold text-[#F5F5F5] flex items-center gap-1.5">
-                  <CheckSquare className="w-3.5 h-3.5 text-[#38BDF8]" aria-hidden="true" />
+                  <ListTodo className="w-3.5 h-3.5 text-[#38BDF8]" aria-hidden="true" />
                   <span>Google Tasks → ClearMind Inbox</span>
                 </span>
                 <span className="block text-[11px] text-[#A3A3A3] mt-0.5">

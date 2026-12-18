@@ -54,5 +54,7 @@ describe('shareVirality helpers', () => {
     assert.match(urls.linkedin, /^https:\/\/www\.linkedin\.com\/sharing\/share-offsite\/\?/);
     assert.match(urls.whatsapp, /^https:\/\/wa\.me\/\?/);
     assert.match(urls.reddit, /^https:\/\/www\.reddit\.com\/submit\?/);
+    const decodedReddit = decodeURIComponent(urls.reddit);
+    assert.equal(decodedReddit.includes('ClearMind GTD — ClearMind GTD'), false);
   });
 });

@@ -174,6 +174,7 @@ export function ProcessWizard({
   const [aiLoading, setAiLoading] = useState(false);
   const [aiNotice, setAiNotice] = useState<string | null>(null);
   const [aiSuggestion, setAiSuggestion] = useState<AiClarifySuggestion | null>(null);
+  const aiAbortRef = useRef<AbortController | null>(null);
 
   // Actionable clarify fields
   const [isMultiStep, setIsMultiStep] = useState(false);
@@ -238,6 +239,8 @@ export function ProcessWizard({
 
     setStep('root');
     setSwipeDx(0);
+    aiAbortRef.current?.abort();
+    aiAbortRef.current = null;
     setAiLoading(false);
     setAiNotice(null);
     setAiSuggestion(null);
@@ -273,6 +276,9 @@ export function ProcessWizard({
 
   useEffect(() => {
     if (!open) {
+      aiAbortRef.current?.abort();
+      aiAbortRef.current = null;
+      setAiLoading(false);
       setTwoMinBanner(null);
       setReviewBookedMsg(null);
     }
@@ -295,8 +301,8 @@ export function ProcessWizard({
         onClose();
       }
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [open, onClose]);
 
   if (!open) return null;
@@ -328,6 +334,12 @@ export function ProcessWizard({
 
   const runAiClarifyAssist = async () => {
     if (!currentItem || aiLoading) return;
+    const itemIdAtStart = currentItem.id;
+    aiAbortRef.current?.abort();
+    const controller = new AbortController();
+    aiAbortRef.current = controller;
+    const timeoutId = window.setTimeout(() => controller.abort(), 8000);
+
     setAiLoading(true);
     setAiNotice(null);
 
@@ -335,15 +347,18 @@ export function ProcessWizard({
       const response = await fetch('/api/clarify', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
         body: JSON.stringify({
           text: currentItem.text,
           notes: currentItem.notes,
-          projects: projects
+          activeProjects: projects
             .filter((p) => p.status === 'active')
-            .map((p) => p.title),
+            .map((p) => ({ title: p.title })),
           frequentPlaces,
         }),
       });
+
+      if (controller.signal.aborted || currentItem.id !== itemIdAtStart) return;
 
       if (!response.ok) {
         const data = (await response.json().catch(() => ({}))) as {
@@ -362,17 +377,44 @@ export function ProcessWizard({
         return;
       }
 
-      const data = (await response.json()) as AiClarifySuggestion;
-      setAiSuggestion(data);
+      const rawJson = (await response.json()) as
+        | { suggestion?: AiClarifySuggestion }
+        | AiClarifySuggestion;
+      const resolved =
+        rawJson && typeof rawJson === 'object' && 'suggestion' in rawJson && rawJson.suggestion
+          ? rawJson.suggestion
+          : (rawJson as AiClarifySuggestion);
+
+      if (!resolved || typeof resolved.suggestedTitle !== 'string') {
+        const fallback = heuristicClarifySuggestion(
+          currentItem.text,
+          currentItem.notes,
+          frequentPlaces
+        );
+        setAiSuggestion(fallback);
+        setAiNotice(
+          'AI assist unavailable — loaded instant local GTD suggestion (editable).'
+        );
+        return;
+      }
+
+      setAiSuggestion(resolved);
     } catch {
+      if (currentItem.id !== itemIdAtStart) return;
       const fallback = heuristicClarifySuggestion(
         currentItem.text,
         currentItem.notes,
         frequentPlaces
       );
       setAiSuggestion(fallback);
-      setAiNotice('Offline — loaded instant local GTD suggestion (editable).');
+      setAiNotice(
+        'AI assist timed out or offline — loaded instant local GTD suggestion (editable).'
+      );
     } finally {
+      window.clearTimeout(timeoutId);
+      if (aiAbortRef.current === controller) {
+        aiAbortRef.current = null;
+      }
       setAiLoading(false);
     }
   };
@@ -800,7 +842,7 @@ export function ProcessWizard({
                     <button
                       type="button"
                       onClick={() => onTrash(currentItem.id)}
-                      className="min-h-[56px] p-3.5 rounded-xl bg-[#181818] border border-[#262626] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 transition-colors text-left flex items-center gap-3"
+                      className="min-h-[56px] p-3.5 rounded-xl bg-[#181818] border border-[#262626] hover:border-[#FB7185] hover:bg-[#FB7185]/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8] transition-colors text-left flex items-center gap-3"
                     >
                       <Trash2 className="w-4 h-4 text-[#FB7185] shrink-0" aria-hidden="true" />
                       <div>
@@ -1415,13 +1457,13 @@ export function ProcessWizard({
                     <span className="block text-xs text-[#A3A3A3] mb-1.5">
                       Context List
                     </span>
-                    <div className="flex flex-wrap gap-1.5">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                       {ALL_CONTEXTS.map((c) => (
                         <button
                           key={c}
                           type="button"
                           onClick={() => setContext(c)}
-                          className={`min-h-[36px] px-3 rounded-full border text-xs font-medium whitespace-nowrap transition-colors ${
+                          className={`min-h-[36px] px-2.5 rounded-full border text-xs font-medium whitespace-nowrap text-center transition-colors ${
                             context === c
                               ? 'bg-[#38BDF8]/15 border-[#38BDF8] text-[#38BDF8] font-semibold'
                               : 'bg-[#141414] border-[#262626] text-[#A3A3A3] hover:text-[#F5F5F5]'
@@ -1599,7 +1641,7 @@ export function ProcessWizard({
                         keepActionVoiceAudio
                       );
                     }}
-                    className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-[#E5E5E5] border border-[#E5E5E5] text-[#000000] text-sm font-semibold hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 hover:text-[#F5F5F5] transition-colors"
+                    className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-[#38BDF8] border border-[#38BDF8] text-[#000000] text-sm font-semibold hover:bg-[#56CCF9] transition-colors"
                   >
                     Add to {context} Next Actions
                   </button>

@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
   AudioLines,
@@ -88,6 +88,18 @@ export function InboxView({
   const [sweepVoiceError, setSweepVoiceError] = useState('');
   const [checkedPrompts, setCheckedPrompts] = useState<string[]>([]);
   const { isDeleting, triggerDelete } = useActionFeedback();
+
+  useEffect(() => {
+    if (!mindSweepOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onCloseMindSweep();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [mindSweepOpen, onCloseMindSweep]);
 
   const handleQuickAdd = (e: React.FormEvent) => {
     e.preventDefault();
@@ -191,12 +203,12 @@ export function InboxView({
               setQuickText(e.target.value);
               if (quickError) setQuickError('');
             }}
-            placeholder="Empty your head in 2 seconds..."
+            placeholder="Capture a thought..."
             className="flex-1 min-w-0 min-h-[48px] px-4 py-3 rounded-xl bg-[#0D0D0D] border border-[#262626] text-sm text-[#F5F5F5] placeholder-[#A3A3A3]/60 focus:outline-none focus:border-[#E5E5E5]"
           />
           <VoiceMicButton
             size="md"
-            label="Dictate thought into Inbox"
+            label="Transcribe thought to Inbox"
             className="min-h-[48px] min-w-[48px]"
             onTranscript={(spoken) => {
               setQuickText((prev) => appendDictatedText(prev, spoken));
@@ -215,8 +227,8 @@ export function InboxView({
                 return next;
               });
             }}
-            aria-label="Record audio voice note for Inbox"
-            title="Record audio voice note"
+            aria-label="Save audio voice note for Inbox"
+            title="Save audio clip"
             className={`min-h-[48px] px-3 rounded-xl border text-xs font-medium flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
               showVoiceBar
                 ? 'bg-[#38BDF8]/15 border-[#38BDF8] text-[#38BDF8]'
@@ -224,7 +236,7 @@ export function InboxView({
             }`}
           >
             <AudioLines className="w-4 h-4" aria-hidden="true" />
-            <span className="hidden sm:inline">Voice Note</span>
+            <span className="hidden sm:inline">Audio Clip</span>
           </button>
           <button
             type="submit"
@@ -486,7 +498,7 @@ export function InboxView({
             if (e.target === e.currentTarget) onCloseMindSweep();
           }}
         >
-          <div className="w-full md:max-w-3xl max-h-[90vh] flex flex-col bg-[#0D0D0D] border-t md:border border-[#262626] rounded-t-3xl md:rounded-2xl shadow-2xl overflow-hidden">
+          <div className="w-full md:max-w-5xl max-h-[90vh] flex flex-col bg-[#0D0D0D] border-t md:border border-[#262626] rounded-t-3xl md:rounded-2xl shadow-2xl overflow-hidden">
             <div className="px-5 py-4 border-b border-[#262626] flex items-center justify-between">
               <div>
                 <h2
@@ -496,7 +508,7 @@ export function InboxView({
                   GTD Mind-Sweep Incompletion Triggers
                 </h2>
                 <p className="text-xs text-[#A3A3A3] mt-0.5">
-                  Scan these Work & Personal triggers and type or dictate one thought per line below.
+                  Scan triggers and capture one thought per line in the sticky brain-dump panel.
                 </p>
               </div>
               <button
@@ -509,76 +521,82 @@ export function InboxView({
               </button>
             </div>
 
-            <div className="p-5 overflow-y-auto space-y-5 flex-1">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {MIND_SWEEP_TRIGGERS.map((cat) => (
-                  <div
-                    key={`${cat.group}-${cat.title}`}
-                    className="p-4 rounded-xl bg-[#000000] border border-[#262626] space-y-2.5"
-                  >
-                    <div className="text-xs font-medium text-[#A78BFA]">
-                      {cat.group} · {cat.title}
+            <div className="p-5 overflow-y-auto flex-1">
+              <div className="grid grid-cols-1 lg:grid-cols-5 gap-5 items-start">
+                <div className="lg:col-span-3 grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  {MIND_SWEEP_TRIGGERS.map((cat) => (
+                    <div
+                      key={`${cat.group}-${cat.title}`}
+                      className="p-4 rounded-xl bg-[#000000] border border-[#262626] space-y-2.5"
+                    >
+                      <div className="text-xs font-medium text-[#A78BFA]">
+                        {cat.group} · {cat.title}
+                      </div>
+                      <ul className="space-y-1">
+                        {cat.prompts.map((prompt) => {
+                          const checked = checkedPrompts.includes(prompt);
+                          return (
+                            <li key={prompt}>
+                              <label className="flex items-start gap-2.5 text-xs text-[#F5F5F5] cursor-pointer px-2 py-1 rounded-lg border border-transparent hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 transition-colors">
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() => toggleTriggerPrompt(prompt)}
+                                  className="mt-0.5 rounded border-[#262626] bg-[#0D0D0D] accent-[#E5E5E5]"
+                                />
+                                <span className={checked ? 'text-[#A3A3A3] line-through' : ''}>
+                                  {prompt}
+                                </span>
+                              </label>
+                            </li>
+                          );
+                        })}
+                      </ul>
                     </div>
-                    <ul className="space-y-1">
-                      {cat.prompts.map((prompt) => {
-                        const checked = checkedPrompts.includes(prompt);
-                        return (
-                          <li key={prompt}>
-                            <label className="flex items-start gap-2.5 text-xs text-[#F5F5F5] cursor-pointer px-2 py-1 rounded-lg border border-transparent hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 transition-colors">
-                              <input
-                                type="checkbox"
-                                checked={checked}
-                                onChange={() => toggleTriggerPrompt(prompt)}
-                                className="mt-0.5 rounded border-[#262626] bg-[#0D0D0D] accent-[#E5E5E5]"
-                              />
-                              <span className={checked ? 'text-[#A3A3A3] line-through' : ''}>
-                                {prompt}
-                              </span>
-                            </label>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  </div>
-                ))}
-              </div>
-
-              <form id="mindsweep-form" onSubmit={handleMindSweepSubmit} className="space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label
-                    htmlFor="mindsweep-textarea"
-                    className="block text-xs font-medium text-[#F5F5F5]"
-                  >
-                    Brain dump (one item per line · say &ldquo;next item&rdquo; to split lines)
-                  </label>
-                  <VoiceMicButton
-                    showTextLabel
-                    label="Dictate items"
-                    onTranscript={(spoken) => {
-                      const lines = splitMindSweepSpeech(spoken);
-                      if (lines.length === 0) return;
-                      setSweepDraft((prev) =>
-                        appendDictatedText(prev, lines.join('\n'), 'newline')
-                      );
-                      setSweepVoiceError('');
-                    }}
-                    onError={(msg) => setSweepVoiceError(msg)}
-                  />
+                  ))}
                 </div>
-                {sweepVoiceError && (
-                  <p className="text-xs text-[#FB7185]" role="alert">
-                    {sweepVoiceError}
-                  </p>
-                )}
-                <textarea
-                  id="mindsweep-textarea"
-                  rows={4}
-                  value={sweepDraft}
-                  onChange={(e) => setSweepDraft(e.target.value)}
-                  placeholder={'Schedule annual eye exam\nOrder new printer toner\nAsk Maya about Q2 travel budget'}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#000000] border border-[#262626] text-sm text-[#F5F5F5] placeholder-[#A3A3A3]/50 focus:outline-none focus:border-[#E5E5E5]"
-                />
-              </form>
+
+                <form
+                  id="mindsweep-form"
+                  onSubmit={handleMindSweepSubmit}
+                  className="lg:col-span-2 lg:sticky lg:top-0 p-4 rounded-xl bg-[#000000] border border-[#262626] space-y-2.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label
+                      htmlFor="mindsweep-textarea"
+                      className="block text-xs font-medium text-[#F5F5F5]"
+                    >
+                      Brain dump (one item per line · say &ldquo;next item&rdquo; to split)
+                    </label>
+                    <VoiceMicButton
+                      showTextLabel
+                      label="Dictate items"
+                      onTranscript={(spoken) => {
+                        const lines = splitMindSweepSpeech(spoken);
+                        if (lines.length === 0) return;
+                        setSweepDraft((prev) =>
+                          appendDictatedText(prev, lines.join('\n'), 'newline')
+                        );
+                        setSweepVoiceError('');
+                      }}
+                      onError={(msg) => setSweepVoiceError(msg)}
+                    />
+                  </div>
+                  {sweepVoiceError && (
+                    <p className="text-xs text-[#FB7185]" role="alert">
+                      {sweepVoiceError}
+                    </p>
+                  )}
+                  <textarea
+                    id="mindsweep-textarea"
+                    rows={8}
+                    value={sweepDraft}
+                    onChange={(e) => setSweepDraft(e.target.value)}
+                    placeholder={'Schedule annual eye exam\nOrder new printer toner\nAsk Maya about Q2 travel budget'}
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#0D0D0D] border border-[#262626] text-sm text-[#F5F5F5] placeholder-[#A3A3A3]/50 focus:outline-none focus:border-[#E5E5E5]"
+                  />
+                </form>
+              </div>
             </div>
 
             <div className="px-5 py-4 border-t border-[#262626] flex items-center justify-between gap-3 bg-[#0D0D0D]">

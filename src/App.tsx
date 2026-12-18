@@ -59,7 +59,7 @@ import { getProjectsMissingNextAction } from './utils/gtdLogic';
 import {
   DEFAULT_REMINDER_SCHEDULE,
   dismissPostMeetingTrigger,
-  getEndowedWeeklyReviewChecks,
+  getEffectiveWeeklyReviewProgress,
   loadHookMomentum,
   loadReminderSchedule,
   parseWebShareParams,
@@ -89,6 +89,7 @@ import {
 } from './utils/privacyLock';
 
 const GUEST_MODE_SESSION_KEY = 'clearmind_guest_mode_v1';
+const PENDING_REDIRECT_KEY = 'clearmind_pending_google_redirect_v1';
 
 function readInitialGuestMode(): boolean {
   if (typeof window === 'undefined') return false;
@@ -112,27 +113,40 @@ export default function App() {
   const [redirectTokenNonce, setRedirectTokenNonce] = useState(0);
 
   useEffect(() => {
-    void getRedirectResult(auth)
-      .then((result) => {
-        if (result?.user) {
-          const cred = GoogleAuthProvider.credentialFromResult(result);
-          if (cred?.accessToken) {
-            saveGoogleTokenSession(result.user.uid, {
-              accessToken: cred.accessToken,
-              email: result.user.email || '',
-            });
-            setRedirectTokenNonce((n) => n + 1);
+    let shouldCheckRedirect = false;
+    try {
+      shouldCheckRedirect =
+        window.sessionStorage.getItem(PENDING_REDIRECT_KEY) === '1';
+      if (shouldCheckRedirect) {
+        window.sessionStorage.removeItem(PENDING_REDIRECT_KEY);
+      }
+    } catch {
+      shouldCheckRedirect = false;
+    }
+
+    if (shouldCheckRedirect) {
+      void getRedirectResult(auth)
+        .then((result) => {
+          if (result?.user) {
+            const cred = GoogleAuthProvider.credentialFromResult(result);
+            if (cred?.accessToken) {
+              saveGoogleTokenSession(result.user.uid, {
+                accessToken: cred.accessToken,
+                email: result.user.email || '',
+              });
+              setRedirectTokenNonce((n) => n + 1);
+            }
           }
-        }
-      })
-      .catch((err) => {
-        const formatted = formatGoogleAuthError(err);
-        if (!formatted.isCancelled && formatted.message) {
-          setAuthError(formatted.message);
-          setCanUseRedirectFallback(false);
-          setSuggestedLocalhostUrl(formatted.suggestedLocalhostUrl);
-        }
-      });
+        })
+        .catch((err) => {
+          const formatted = formatGoogleAuthError(err);
+          if (!formatted.isCancelled && formatted.message) {
+            setAuthError(formatted.message);
+            setCanUseRedirectFallback(false);
+            setSuggestedLocalhostUrl(formatted.suggestedLocalhostUrl);
+          }
+        });
+    }
 
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       if (!user) {
@@ -187,14 +201,26 @@ export default function App() {
   const gtd = useGtdStore(activeOwner);
   const { store, syncStatus, syncError, retrySync } = gtd;
 
+  const weeklyReviewProgress = useMemo(
+    () => getEffectiveWeeklyReviewProgress(store),
+    [store]
+  );
+
   const shareStats = useMemo<ShareStats>(
     () => ({
       completedActions: store.nextActions.filter((a) => a.completed).length,
       activeProjects: store.projects.filter((p) => p.status === 'active').length,
-      reviewStepsCompleted: store.weeklyReview.completedStepIds.length,
-      totalReviewSteps: WEEKLY_REVIEW_STEPS.length,
+      reviewStepsCompleted: weeklyReviewProgress.completedCount,
+      totalReviewSteps: weeklyReviewProgress.totalCount,
+      hideActivityStats: !activeOwner,
     }),
-    [store.nextActions, store.projects, store.weeklyReview.completedStepIds.length]
+    [
+      activeOwner,
+      store.nextActions,
+      store.projects,
+      weeklyReviewProgress.completedCount,
+      weeklyReviewProgress.totalCount,
+    ]
   );
 
   const [lockConfig, setLockConfig] = useState<LockConfig | null>(null);
@@ -215,6 +241,9 @@ export default function App() {
   const [captureVoiceMode, setCaptureVoiceMode] = useState(false);
   const [captureInitialText, setCaptureInitialText] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
+  const [guestGooglePrompt, setGuestGooglePrompt] = useState<
+    'Google Calendar' | 'Google Tasks' | null
+  >(null);
   const [frequentPlaces, setFrequentPlaces] = useState<string[]>(DEFAULT_FREQUENT_PLACES);
   const [momentum, setMomentum] = useState<HookMomentumState>(() => loadHookMomentum());
   const [reminderSchedule, setReminderSchedule] = useState<HookReminderSchedule>(
@@ -356,10 +385,19 @@ export default function App() {
     [store.waitingFor]
   );
 
-  const endowedReviewStepIds = useMemo(
-    () => getEndowedWeeklyReviewChecks(store),
-    [store]
-  );
+  const endowedReviewStepIds = weeklyReviewProgress.endowedStepIds;
+
+  useEffect(() => {
+    if (!guestGooglePrompt) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setGuestGooglePrompt(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [guestGooglePrompt]);
 
   // Ingest PWA Web Share Target parameters into ClearMind Inbox cleanly
   useEffect(() => {
@@ -495,6 +533,11 @@ export default function App() {
     }
     setAuthError(null);
     try {
+      try {
+        window.sessionStorage.setItem(PENDING_REDIRECT_KEY, '1');
+      } catch {
+        // Ignore storage errors in restricted contexts.
+      }
       await signInWithRedirect(auth, googleProvider);
     } catch (error: unknown) {
       const formatted = formatGoogleAuthError(error);
@@ -981,6 +1024,7 @@ export default function App() {
     <div className="min-h-screen bg-[#000000] text-[#F5F5F5]">
       <DesktopSidebar
         activeTab={nav.activeTab}
+        activeMoreSection={nav.moreSection}
         onSelectTab={handleSelectTab}
         onOpenCapture={() => {
           setCaptureInitialText('');
@@ -1016,7 +1060,7 @@ export default function App() {
           onSignOut={() => void handleSignOut()}
         />
 
-        <main className="pb-28 md:pb-16">
+        <main className="pb-28 md:pb-28">
           <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
             {nav.activeTab === 'today' && (
               <TodayView
@@ -1057,7 +1101,7 @@ export default function App() {
                 googleErrorHelpUrl={google.errorHelpUrl}
                 onConnectGoogle={() =>
                   activeOwner.isGuest
-                    ? void handleGoogleSignIn()
+                    ? setGuestGooglePrompt('Google Calendar')
                     : void google.connect()
                 }
                 onSyncGoogleCalendar={() => void google.syncNow('calendar')}
@@ -1089,7 +1133,7 @@ export default function App() {
                 googleErrorHelpUrl={google.errorHelpUrl}
                 onConnectGoogle={() =>
                   activeOwner.isGuest
-                    ? void handleGoogleSignIn()
+                    ? setGuestGooglePrompt('Google Tasks')
                     : void google.connect()
                 }
                 onSyncGoogleTasks={() => void google.syncNow('tasks')}
@@ -1112,7 +1156,7 @@ export default function App() {
                 googleErrorHelpUrl={google.errorHelpUrl}
                 onConnectGoogle={() =>
                   activeOwner.isGuest
-                    ? void handleGoogleSignIn()
+                    ? setGuestGooglePrompt('Google Tasks')
                     : void google.connect()
                 }
                 onSyncGoogleTasks={() => void google.syncNow('tasks')}
@@ -1311,6 +1355,51 @@ export default function App() {
         stats={shareStats}
         onClose={() => setShareKind(null)}
       />
+
+      {guestGooglePrompt && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="guest-google-dialog-title"
+          className="fixed inset-0 z-50 flex items-end md:items-center justify-center bg-black/80 backdrop-blur-sm p-0 md:p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setGuestGooglePrompt(null);
+          }}
+        >
+          <div className="w-full md:max-w-md rounded-t-3xl md:rounded-2xl bg-[#0D0D0D] border-t md:border border-[#262626] p-5 sm:p-6 space-y-4 shadow-2xl">
+            <div>
+              <h2
+                id="guest-google-dialog-title"
+                className="text-base font-semibold text-[#F5F5F5]"
+              >
+                Sign in to Connect {guestGooglePrompt}
+              </h2>
+              <p className="text-xs text-[#A3A3A3] mt-1.5 leading-relaxed">
+                You are currently exploring ClearMind GTD in local Live Demo Mode. Sign in with your verified Google account to link {guestGooglePrompt} and enable Cloud Firestore sync (your Demo items remain saved on this device).
+              </p>
+            </div>
+            <div className="flex flex-wrap justify-end gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => setGuestGooglePrompt(null)}
+                className="min-h-[42px] px-4 py-2 rounded-xl bg-[#181818] border border-[#262626] text-xs font-medium text-[#A3A3A3] hover:text-[#F5F5F5] hover:border-[#38BDF8] transition-colors"
+              >
+                Continue Exploring Demo
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setGuestGooglePrompt(null);
+                  void handleGoogleSignIn();
+                }}
+                className="min-h-[42px] px-4 py-2 rounded-xl bg-[#38BDF8] text-[#000000] text-xs font-semibold hover:bg-[#56CCF9] transition-colors"
+              >
+                Sign in with Google
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

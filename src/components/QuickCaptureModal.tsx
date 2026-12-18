@@ -241,7 +241,7 @@ export function QuickCaptureModal({
               />
               <VoiceMicButton
                 size="md"
-                label="Dictate thought"
+                label="Transcribe voice to text"
                 onTranscript={(spoken) => {
                   userTypedRef.current = true;
                   setText((prev) => appendDictatedText(prev, spoken));
@@ -284,7 +284,7 @@ export function QuickCaptureModal({
                 ref={recorderRef}
                 autoStart={autoStartVoice}
                 onAutoStartConsumed={() => setAutoStartVoice(false)}
-                label="Record Voice Note"
+                label="Save Audio Clip"
                 submitLabel="Stop & Attach"
                 onRecordingStateChange={setIsRecordingAudio}
                 onLiveTranscript={(spoken) => {

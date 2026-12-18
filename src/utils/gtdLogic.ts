@@ -28,6 +28,8 @@ export const FOUR_CRITERIA_CONTEXTS: GtdContext[] = [
   '@Errands',
   '@At Home',
   '@At Office',
+  '@Agendas',
+  '@Read/Review',
   '@Anywhere',
 ];
 

@@ -51,7 +51,16 @@ export function ShareModal({ open, kind, stats, onClose }: ShareModalProps) {
       setPreviewUrl(objectUrl);
     });
 
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+
     return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
       revoked = true;
       if (objectUrl) {
         URL.revokeObjectURL(objectUrl);
@@ -59,7 +68,7 @@ export function ShareModal({ open, kind, stats, onClose }: ShareModalProps) {
       setPreviewUrl(null);
       setCardBlob(null);
     };
-  }, [open, content, stats]);
+  }, [open, content, stats, onClose]);
 
   if (!open) return null;
 

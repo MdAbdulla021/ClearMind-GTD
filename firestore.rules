@@ -103,7 +103,7 @@ service cloud.firestore {
         && data.ownerId == request.auth.uid
         && data.ownerEmail is string
         && data.ownerEmail.size() <= 254
-        && data.ownerEmail == request.auth.token.email
+        && data.ownerEmail.lower() == request.auth.token.email.lower()
         && data.version is int
         && data.version >= 1
         && data.version <= 100

@@ -64,7 +64,13 @@ export default function App() {
         return;
       }
 
-      if (!isAllowedOwnerUser(user.email, user.emailVerified)) {
+      const email = (
+        user.email ||
+        user.providerData?.[0]?.email ||
+        ''
+      ).trim();
+
+      if (!isAllowedOwnerUser(email, user.emailVerified)) {
         await signOut(auth);
         setCloudOwner(null);
         setAuthError('Please verify your Google account email to sign in.');
@@ -75,7 +81,7 @@ export default function App() {
       setAuthError(null);
       setCloudOwner({
         uid: user.uid,
-        email: user.email || '',
+        email,
       });
       setAuthReady(true);
     });
@@ -84,7 +90,7 @@ export default function App() {
   }, []);
 
   const gtd = useGtdStore(cloudOwner);
-  const { store, syncStatus } = gtd;
+  const { store, syncStatus, syncError, retrySync } = gtd;
 
   const [lockConfig, setLockConfig] = useState<LockConfig | null>(null);
   const [unlocked, setUnlocked] = useState<boolean>(true);
@@ -524,6 +530,8 @@ export default function App() {
       <div className="md:pl-64">
         <TopSyncBar
           syncStatus={syncStatus}
+          syncError={syncError}
+          onRetrySync={retrySync}
           userEmail={cloudOwner.email}
           lockEnabled={Boolean(lockConfig?.enabled)}
           onLockNow={handleLockNow}

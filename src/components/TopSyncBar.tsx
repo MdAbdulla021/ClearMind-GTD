@@ -3,6 +3,8 @@ import type { SyncStatusBadge } from '../utils/firestoreSync';
 
 interface TopSyncBarProps {
   syncStatus: SyncStatusBadge;
+  syncError?: string | null;
+  onRetrySync?: () => void;
   userEmail: string;
   lockEnabled: boolean;
   onLockNow: () => void;
@@ -11,6 +13,8 @@ interface TopSyncBarProps {
 
 export function TopSyncBar({
   syncStatus,
+  syncError,
+  onRetrySync,
   userEmail,
   lockEnabled,
   onLockNow,
@@ -55,6 +59,7 @@ export function TopSyncBar({
           <div
             role="status"
             aria-live="polite"
+            title={syncError || syncStatus.label}
             className={`inline-flex items-center gap-1.5 text-xs font-medium whitespace-nowrap ${statusColor}`}
           >
             <StatusIcon
@@ -65,6 +70,16 @@ export function TopSyncBar({
             />
             <span>{syncStatus.label}</span>
           </div>
+
+          {syncStatus.kind === 'error' && onRetrySync && (
+            <button
+              type="button"
+              onClick={onRetrySync}
+              className="min-h-[30px] px-2.5 rounded-lg bg-[#FB7185]/15 border border-[#FB7185]/40 text-[11px] font-medium text-[#FB7185] hover:border-[#38BDF8] hover:text-[#F5F5F5] transition-colors whitespace-nowrap"
+            >
+              Retry
+            </button>
+          )}
 
           {lockEnabled && (
             <button
@@ -90,6 +105,17 @@ export function TopSyncBar({
           </button>
         </div>
       </div>
+
+      {syncStatus.kind === 'error' && syncError && (
+        <div
+          role="status"
+          className="border-t border-[#262626] bg-[#0D0D0D] px-4 sm:px-6 lg:px-8 py-1.5 text-[11px] text-[#FB7185] flex items-center justify-between gap-2 max-w-5xl mx-auto"
+        >
+          <span className="truncate">
+            Cloud sync paused (saved locally on this device): {syncError}
+          </span>
+        </div>
+      )}
     </header>
   );
 }

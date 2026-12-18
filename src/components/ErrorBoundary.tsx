@@ -1,5 +1,7 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
-import { AlertTriangle, RefreshCw } from 'lucide-react';
+import { AlertTriangle, LogOut, RefreshCw } from 'lucide-react';
+import { signOut } from 'firebase/auth';
+import { auth } from '../firebase';
 
 interface ErrorBoundaryProps {
   children: ReactNode;
@@ -66,14 +68,26 @@ export class ErrorBoundary extends Component<
             {parsedError || this.state.message}
           </p>
 
-          <button
-            type="button"
-            onClick={() => window.location.reload()}
-            className="min-h-[44px] px-4 py-2 rounded-xl bg-[#E5E5E5] text-[#000000] text-xs font-semibold inline-flex items-center gap-2"
-          >
-            <RefreshCw className="w-4 h-4" aria-hidden="true" />
-            <span>Reload ClearMind GTD</span>
-          </button>
+          <div className="flex flex-wrap gap-2.5">
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="min-h-[44px] px-4 py-2 rounded-xl bg-[#E5E5E5] text-[#000000] text-xs font-semibold inline-flex items-center gap-2 hover:bg-[#FFFFFF] transition-colors"
+            >
+              <RefreshCw className="w-4 h-4" aria-hidden="true" />
+              <span>Reload ClearMind GTD</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                void signOut(auth).finally(() => window.location.reload());
+              }}
+              className="min-h-[44px] px-4 py-2 rounded-xl bg-[#181818] border border-[#262626] text-[#F5F5F5] text-xs font-medium inline-flex items-center gap-2 hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 transition-colors"
+            >
+              <LogOut className="w-4 h-4" aria-hidden="true" />
+              <span>Sign Out &amp; Switch Account</span>
+            </button>
+          </div>
         </div>
       </div>
     );

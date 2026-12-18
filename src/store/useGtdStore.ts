@@ -78,7 +78,6 @@ export function useGtdStore(cloudOwner: CloudOwner | null) {
   const [hasPendingWrites, setHasPendingWrites] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
-  const [fatalError, setFatalError] = useState<Error | null>(null);
 
   const online = useOnlineStatus();
   const storeRef = useRef(store);
@@ -92,11 +91,6 @@ export function useGtdStore(cloudOwner: CloudOwner | null) {
   const cloudInitializedRef = useRef(false);
   const initialCreateSentRef = useRef(false);
   const writeTimerRef = useRef<number | null>(null);
-
-  // Throw permission/fatal Firestore errors during render so ErrorBoundary catches them
-  if (fatalError) {
-    throw fatalError;
-  }
 
   // Persist local cache scoped strictly to the currently authenticated user UID
   useEffect(() => {
@@ -160,19 +154,11 @@ export function useGtdStore(cloudOwner: CloudOwner | null) {
           msg.toLowerCase().includes('permission') ||
           msg.toLowerCase().includes('insufficient')
         ) {
-          try {
-            handleFirestoreError(
-              error,
-              forceCreate ? OperationType.CREATE : OperationType.UPDATE,
-              docPath
-            );
-          } catch (structuredErr) {
-            setFatalError(
-              structuredErr instanceof Error
-                ? structuredErr
-                : new Error(String(structuredErr))
-            );
-          }
+          console.warn(
+            'Cloud Firestore sync denied; keeping data locally in browser cache:',
+            docPath,
+            msg
+          );
         }
       }
     },
@@ -246,15 +232,9 @@ export function useGtdStore(cloudOwner: CloudOwner | null) {
       (error) => {
         const msg = error instanceof Error ? error.message : String(error);
         setSyncError(msg);
-        try {
-          handleFirestoreError(error, OperationType.GET, docPath);
-        } catch (structuredErr) {
-          setFatalError(
-            structuredErr instanceof Error
-              ? structuredErr
-              : new Error(String(structuredErr))
-          );
-        }
+        // Keep workspace functional locally instead of crashing the app
+        cloudInitializedRef.current = true;
+        console.warn('Firestore snapshot listener error:', docPath, msg);
       }
     );
 
@@ -1359,9 +1339,20 @@ export function useGtdStore(cloudOwner: CloudOwner | null) {
     setStore(surfaced);
   }, [setStore]);
 
+  const retrySync = useCallback(() => {
+    if (!cloudOwner) return;
+    void flushCloudWrite(
+      storeRef.current,
+      cloudOwner,
+      !docExistsInCloudRef.current
+    );
+  }, [cloudOwner, flushCloudWrite]);
+
   return {
     store,
     syncStatus,
+    syncError,
+    retrySync,
     addToInbox,
     addManyToInbox,
     deleteInboxItem,

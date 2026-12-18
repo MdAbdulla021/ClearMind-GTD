@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowUpRight,
+  Calendar,
   CheckCircle2,
   Share2,
   Sparkles,
@@ -17,6 +18,10 @@ interface WeeklyReviewPanelProps {
   review: WeeklyReviewState;
   inboxCount: number;
   missingActionProjectsCount: number;
+  endowedStepIds?: string[];
+  onBlockWeeklyReview?: () => Promise<
+    { ok: boolean; targetDateISO: string; syncedToGoogle: boolean } | void
+  >;
   onToggleStep: (stepId: string) => void;
   onUpdateNote: (note: string) => void;
   onFinishReview: () => void;
@@ -28,6 +33,8 @@ export function WeeklyReviewPanel({
   review,
   inboxCount,
   missingActionProjectsCount,
+  endowedStepIds = [],
+  onBlockWeeklyReview,
   onToggleStep,
   onUpdateNote,
   onFinishReview,
@@ -35,9 +42,18 @@ export function WeeklyReviewPanel({
   onShareWeeklyReview,
 }: WeeklyReviewPanelProps) {
   const [justFinished, setJustFinished] = useState(false);
+  const [blockingReview, setBlockingReview] = useState(false);
+  const [blockFeedback, setBlockFeedback] = useState('');
   const { isCompleting, triggerComplete } = useActionFeedback();
 
-  const completedCount = review.completedStepIds.length;
+  const endowedSet = useMemo(() => new Set(endowedStepIds), [endowedStepIds]);
+  const effectiveCheckedSet = useMemo(() => {
+    const set = new Set(review.completedStepIds);
+    endowedStepIds.forEach((id) => set.add(id));
+    return set;
+  }, [review.completedStepIds, endowedStepIds]);
+
+  const completedCount = effectiveCheckedSet.size;
   const totalCount = WEEKLY_REVIEW_STEPS.length;
   const allChecked = completedCount === totalCount;
   const progressPct = Math.round((completedCount / totalCount) * 100);
@@ -53,6 +69,23 @@ export function WeeklyReviewPanel({
     setJustFinished(true);
   };
 
+  const handleBlockNextReview = async () => {
+    if (!onBlockWeeklyReview || blockingReview) return;
+    setBlockingReview(true);
+    try {
+      const res = await onBlockWeeklyReview();
+      if (res && res.ok) {
+        setBlockFeedback(
+          res.syncedToGoogle
+            ? `Scheduled 30m Weekly Review on Google Calendar (${formatShortDate(res.targetDateISO)}).`
+            : `Scheduled 30m Weekly Review on ${formatShortDate(res.targetDateISO)}.`
+        );
+      }
+    } finally {
+      setBlockingReview(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
@@ -64,24 +97,41 @@ export function WeeklyReviewPanel({
             The critical success factor in GTD — keep your system Clean, Clear, Current & Complete.
           </p>
         </div>
-        {review.lastCompletedISO && (
-          <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
+          {review.lastCompletedISO && (
             <p className="text-xs text-[#34D399] tabular-nums">
               Last completed {formatShortDate(review.lastCompletedISO)}
             </p>
-            {onShareWeeklyReview && !justFinished && (
-              <button
-                type="button"
-                onClick={onShareWeeklyReview}
-                className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#0D0D0D] border border-[#262626] text-xs font-medium text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
-              >
-                <Share2 className="w-3.5 h-3.5 text-[#34D399]" aria-hidden="true" />
-                <span>Share Review</span>
-              </button>
-            )}
-          </div>
-        )}
+          )}
+          {onBlockWeeklyReview && (
+            <button
+              type="button"
+              onClick={() => void handleBlockNextReview()}
+              disabled={blockingReview}
+              className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#0D0D0D] border border-[#262626] text-xs font-medium text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            >
+              <Calendar className="w-3.5 h-3.5 text-[#38BDF8]" aria-hidden="true" />
+              <span>{blockingReview ? 'Scheduling...' : 'Block 30m Review'}</span>
+            </button>
+          )}
+          {review.lastCompletedISO && onShareWeeklyReview && !justFinished && (
+            <button
+              type="button"
+              onClick={onShareWeeklyReview}
+              className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#0D0D0D] border border-[#262626] text-xs font-medium text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            >
+              <Share2 className="w-3.5 h-3.5 text-[#34D399]" aria-hidden="true" />
+              <span>Share Review</span>
+            </button>
+          )}
+        </div>
       </div>
+
+      {blockFeedback && (
+        <p className="text-xs text-[#34D399]" role="status">
+          {blockFeedback}
+        </p>
+      )}
 
       {/* Celebration Banner */}
       {justFinished && (
@@ -176,7 +226,8 @@ export function WeeklyReviewPanel({
               </h3>
               <div className="rounded-2xl bg-[#0D0D0D] border border-[#262626] divide-y divide-[#262626] overflow-hidden">
                 {steps.map((step) => {
-                  const checked = review.completedStepIds.includes(step.id);
+                  const isEndowed = endowedSet.has(step.id);
+                  const checked = effectiveCheckedSet.has(step.id);
                   const completing = isCompleting(step.id);
                   return (
                     <div
@@ -210,15 +261,22 @@ export function WeeklyReviewPanel({
                           <CheckCircle2 className="w-5 h-5" aria-hidden="true" />
                         </button>
                         <div className="min-w-0 pt-0.5">
-                          <p
-                            className={`text-sm font-medium ${
-                              checked
-                                ? 'text-[#A3A3A3] line-through'
-                                : 'text-[#F5F5F5]'
-                            }`}
-                          >
-                            {step.title}
-                          </p>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p
+                              className={`text-sm font-medium ${
+                                checked
+                                  ? 'text-[#A3A3A3] line-through'
+                                  : 'text-[#F5F5F5]'
+                              }`}
+                            >
+                              {step.title}
+                            </p>
+                            {isEndowed && !review.completedStepIds.includes(step.id) && (
+                              <span className="text-[11px] font-medium text-[#34D399]">
+                                Auto-verified
+                              </span>
+                            )}
+                          </div>
                           <p className="text-xs text-[#A3A3A3] mt-0.5">
                             {step.description}
                           </p>

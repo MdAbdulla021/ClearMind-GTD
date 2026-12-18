@@ -33,6 +33,13 @@ export interface VoiceNoteMeta {
   createdAtISO: string;
 }
 
+export interface DriveLinkRef {
+  id: string;
+  title: string;
+  url: string;
+  kind: 'drive' | 'docs' | 'sheets' | 'slides' | 'link';
+}
+
 export interface InboxItem {
   id: string;
   text: string;
@@ -41,9 +48,11 @@ export interface InboxItem {
   createdAtISO: string;
   fromTickler?: boolean;
   ticklerDateISO?: string;
-  source?: 'local' | 'google-tasks';
+  source?: 'local' | 'google-tasks' | 'web-share' | 'post-meeting';
   googleTaskId?: string;
   googleTaskListId?: string;
+  sharedUrl?: string;
+  detectedLocation?: string;
 }
 
 export interface NextAction {
@@ -80,6 +89,7 @@ export interface Project {
   title: string;
   outcome: string;
   supportNotes: string;
+  driveLinks?: DriveLinkRef[];
   voiceNotes?: VoiceNoteMeta[];
   status: 'active' | 'completed';
   areaId?: string;
@@ -149,6 +159,7 @@ export interface ReferenceNote {
   title: string;
   tag: string;
   content: string;
+  driveLinks?: DriveLinkRef[];
   voiceNotes?: VoiceNoteMeta[];
   updatedAtISO: string;
 }

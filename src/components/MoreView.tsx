@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import type { useGoogleIntegrations } from '../hooks/useGoogleIntegrations';
 import type {
+  DriveLinkRef,
   GtdStore,
   MoreSectionId,
   SomedayCategory,
@@ -19,6 +20,7 @@ import type {
   VoiceNoteMeta,
 } from '../types/gtd';
 import type { SyncStatusBadge } from '../utils/firestoreSync';
+import type { HookReminderSchedule } from '../utils/hookEngine';
 import { getProjectsMissingNextAction } from '../utils/gtdLogic';
 import { ChecklistsPanel } from './more/ChecklistsPanel';
 import { HorizonsPanel } from './more/HorizonsPanel';
@@ -54,11 +56,17 @@ interface MoreViewProps {
     title: string,
     tag: string,
     content: string,
-    voiceNotes?: VoiceNoteMeta[]
+    voiceNotes?: VoiceNoteMeta[],
+    driveLinks?: DriveLinkRef[]
   ) => void;
   onUpdateReference: (
     id: string,
-    patch: { title?: string; tag?: string; content?: string }
+    patch: {
+      title?: string;
+      tag?: string;
+      content?: string;
+      driveLinks?: DriveLinkRef[];
+    }
   ) => void;
   onAddReferenceVoiceNote: (noteId: string, voiceNote: VoiceNoteMeta) => void;
   onDeleteReferenceVoiceNote: (noteId: string, voiceNoteId: string) => void;
@@ -75,6 +83,10 @@ interface MoreViewProps {
   onToggleReviewStep: (stepId: string) => void;
   onUpdateReviewNote: (note: string) => void;
   onFinishReview: () => void;
+  endowedReviewStepIds?: string[];
+  onBlockWeeklyReview?: () => Promise<
+    { ok: boolean; targetDateISO: string; syncedToGoogle: boolean } | void
+  >;
   userEmail: string;
   syncStatus: SyncStatusBadge;
   onSignOut: () => void;
@@ -98,6 +110,10 @@ interface MoreViewProps {
   onSignInFromGuest?: () => void;
   onShareApp?: () => void;
   onShareWeeklyReview?: () => void;
+  frequentPlaces?: string[];
+  onSaveFrequentPlaces?: (places: string[]) => void;
+  reminderSchedule?: HookReminderSchedule;
+  onSaveReminderSchedule?: (next: HookReminderSchedule) => void;
 }
 
 export function MoreView(props: MoreViewProps) {
@@ -348,6 +364,8 @@ export function MoreView(props: MoreViewProps) {
           review={store.weeklyReview}
           inboxCount={store.inbox.length}
           missingActionProjectsCount={missingActionsCount}
+          endowedStepIds={props.endowedReviewStepIds}
+          onBlockWeeklyReview={props.onBlockWeeklyReview}
           onToggleStep={props.onToggleReviewStep}
           onUpdateNote={props.onUpdateReviewNote}
           onFinishReview={props.onFinishReview}
@@ -375,6 +393,10 @@ export function MoreView(props: MoreViewProps) {
           onResetFresh={props.onResetFresh}
           onResetSample={props.onResetSample}
           google={props.google}
+          frequentPlaces={props.frequentPlaces}
+          onSaveFrequentPlaces={props.onSaveFrequentPlaces}
+          reminderSchedule={props.reminderSchedule}
+          onSaveReminderSchedule={props.onSaveReminderSchedule}
         />
       )}
     </div>

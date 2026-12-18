@@ -42,10 +42,12 @@ export interface GoogleIntegrationConfig {
   tasksInboxEnabled: boolean;
   sourceTaskListId: string;
   archiveImportedInboxTasks: boolean;
+  includeUndatedGoogleTasks: boolean;
   tasksNextActionsEnabled: boolean;
   nextActionsTaskListId?: string;
   nextActionsListTitle: string;
   importedTaskIds: string[];
+  syncScopeVersion?: number;
   lastSyncISO?: string;
   lastCalendarSyncISO?: string;
   lastTasksSyncISO?: string;
@@ -77,14 +79,16 @@ export function createDefaultGoogleConfig(): GoogleIntegrationConfig {
   return {
     calendarEnabled: true,
     calendarId: 'primary',
-    calendarLookaheadDays: 14,
+    calendarLookaheadDays: 1,
     tasksInboxEnabled: true,
     sourceTaskListId: '@default',
     archiveImportedInboxTasks: false,
+    includeUndatedGoogleTasks: false,
     tasksNextActionsEnabled: true,
     nextActionsTaskListId: undefined,
     nextActionsListTitle: 'ClearMind Next Actions',
     importedTaskIds: [],
+    syncScopeVersion: 2,
   };
 }
 
@@ -105,13 +109,32 @@ export function loadGoogleConfig(uid?: string): GoogleIntegrationConfig {
     const raw = window.localStorage.getItem(`${CONFIG_STORAGE_PREFIX}_${uid}`);
     if (!raw) return defaults;
     const parsed = JSON.parse(raw) as Partial<GoogleIntegrationConfig>;
-    return {
+    const needsScopeMigration =
+      typeof parsed.syncScopeVersion !== 'number' || parsed.syncScopeVersion < 2;
+
+    const merged: GoogleIntegrationConfig = {
       ...defaults,
       ...parsed,
+      calendarLookaheadDays: needsScopeMigration
+        ? 1
+        : typeof parsed.calendarLookaheadDays === 'number' &&
+          parsed.calendarLookaheadDays >= 1
+        ? parsed.calendarLookaheadDays
+        : 1,
+      includeUndatedGoogleTasks: needsScopeMigration
+        ? false
+        : Boolean(parsed.includeUndatedGoogleTasks),
+      syncScopeVersion: 2,
       importedTaskIds: Array.isArray(parsed.importedTaskIds)
         ? parsed.importedTaskIds.slice(-500)
         : [],
     };
+
+    if (needsScopeMigration) {
+      saveGoogleConfig(uid, merged);
+    }
+
+    return merged;
   } catch {
     return defaults;
   }
@@ -125,6 +148,7 @@ export function saveGoogleConfig(
   try {
     const trimmed: GoogleIntegrationConfig = {
       ...config,
+      syncScopeVersion: config.syncScopeVersion ?? 2,
       importedTaskIds: config.importedTaskIds.slice(-500),
     };
     window.localStorage.setItem(

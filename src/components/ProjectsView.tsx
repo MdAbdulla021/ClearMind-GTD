@@ -1,15 +1,22 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
+  BookOpen,
   CheckCircle2,
   Compass,
+  ExternalLink,
   FileText,
   FolderKanban,
+  Link2,
   Plus,
+  Share2,
+  Sparkles,
   Trash2,
+  X,
 } from 'lucide-react';
 import type {
+  DriveLinkRef,
   EnergyLevel,
   GtdContext,
   HorizonArea,
@@ -20,6 +27,7 @@ import type {
   TimeEstimate,
   VoiceNoteMeta,
 } from '../types/gtd';
+import { parseGoogleDriveLink } from '../utils/googleLinks';
 import { ALL_CONTEXTS, projectHasNextAction } from '../utils/gtdLogic';
 import { useActionFeedback } from '../hooks/useActionFeedback';
 import { appendDictatedText } from '../utils/voiceLogic';
@@ -42,6 +50,7 @@ interface ProjectsViewProps {
       title?: string;
       outcome?: string;
       supportNotes?: string;
+      driveLinks?: DriveLinkRef[];
       status?: 'active' | 'completed';
       areaId?: string;
       naturalPlan?: Partial<NaturalPlan>;
@@ -59,6 +68,13 @@ interface ProjectsViewProps {
     projectId?: string;
   }) => void;
   onToggleNextActionComplete: (id: string) => void;
+  onSaveLessonToReference?: (
+    title: string,
+    tag: string,
+    content: string,
+    driveLinks?: DriveLinkRef[]
+  ) => void;
+  onShareProjectWin?: () => void;
 }
 
 export function ProjectsView({
@@ -77,6 +93,8 @@ export function ProjectsView({
   onDeleteProjectVoiceNote,
   onAddNextAction,
   onToggleNextActionComplete,
+  onSaveLessonToReference,
+  onShareProjectWin,
 }: ProjectsViewProps) {
   const [showNewForm, setShowNewForm] = useState(false);
   const [newTitle, setNewTitle] = useState('');
@@ -87,6 +105,18 @@ export function ProjectsView({
   // Quick Next Action inside project detail
   const [newActionTitle, setNewActionTitle] = useState('');
   const [newActionCtx, setNewActionCtx] = useState<GtdContext>('@At Computer');
+  const nextActionInputRef = useRef<HTMLInputElement>(null);
+
+  // Google Drive / Docs attachment state
+  const [driveUrlInput, setDriveUrlInput] = useState('');
+  const [driveTitleInput, setDriveTitleInput] = useState('');
+  const [driveError, setDriveError] = useState('');
+
+  // Post-reward Investment prompt after finishing last Next Action
+  const [completionPromptProjectId, setCompletionPromptProjectId] = useState<string | null>(null);
+  const [lessonDraft, setLessonDraft] = useState('');
+  const [showLessonInput, setShowLessonInput] = useState(false);
+  const [lessonSavedMsg, setLessonSavedMsg] = useState('');
 
   // Natural planning disclosure
   const [showNaturalPlan, setShowNaturalPlan] = useState(true);
@@ -158,6 +188,30 @@ export function ProjectsView({
       projectId: selectedProject.id,
     });
     setNewActionTitle('');
+    if (completionPromptProjectId === selectedProject.id) {
+      setCompletionPromptProjectId(null);
+    }
+  };
+
+  const handleAddDriveLink = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedProject) return;
+    const parsed = parseGoogleDriveLink(driveUrlInput, driveTitleInput);
+    if (!parsed) {
+      setDriveError('Enter a valid URL (Google Drive, Docs, Sheets, Slides, or web link).');
+      return;
+    }
+    const existing = selectedProject.driveLinks || [];
+    if (existing.some((d) => d.url === parsed.url)) {
+      setDriveError('That link is already attached to this project.');
+      return;
+    }
+    onUpdateProject(selectedProject.id, {
+      driveLinks: [...existing, parsed],
+    });
+    setDriveUrlInput('');
+    setDriveTitleInput('');
+    setDriveError('');
   };
 
   return (
@@ -490,13 +544,27 @@ export function ProjectsView({
                           <button
                             type="button"
                             data-action-hover="tick"
-                            onClick={() =>
+                            onClick={() => {
+                              const remainingOpen = selectedProjectActions.filter(
+                                (a) => !a.completed && a.id !== act.id
+                              ).length;
+                              const isFinishingLast =
+                                !act.completed &&
+                                selectedProject.status === 'active' &&
+                                remainingOpen === 0;
                               triggerComplete(
                                 act.id,
-                                () => onToggleNextActionComplete(act.id),
+                                () => {
+                                  onToggleNextActionComplete(act.id);
+                                  if (isFinishingLast) {
+                                    setCompletionPromptProjectId(selectedProject.id);
+                                    setLessonSavedMsg('');
+                                    setShowLessonInput(false);
+                                  }
+                                },
                                 { exitRow: false }
-                              )
-                            }
+                              );
+                            }}
                             aria-label={`Toggle action ${act.title}`}
                             className={`min-h-[40px] min-w-[40px] -ml-1.5 rounded-lg border flex items-center justify-center transition-colors ${
                               completing
@@ -526,8 +594,116 @@ export function ProjectsView({
                   </div>
                 )}
 
+                {completionPromptProjectId === selectedProject.id && (
+                  <div className="p-4 rounded-xl bg-[#34D399]/10 border border-[#34D399]/40 space-y-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-start gap-2.5">
+                        <Sparkles className="w-4 h-4 text-[#34D399] shrink-0 mt-0.5" aria-hidden="true" />
+                        <div>
+                          <p className="text-xs font-semibold text-[#F5F5F5]">
+                            Nice! Every active step for &ldquo;{selectedProject.title}&rdquo; is done.
+                          </p>
+                          <p className="text-[11px] text-[#A3A3A3] mt-0.5">
+                            Lock in the momentum: add the next physical step, mark this Project complete, or capture a lesson to Reference.
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setCompletionPromptProjectId(null)}
+                        aria-label="Dismiss project completion prompt"
+                        className="p-1 text-[#A3A3A3] hover:text-[#F5F5F5]"
+                      >
+                        <X className="w-3.5 h-3.5" aria-hidden="true" />
+                      </button>
+                    </div>
+
+                    {lessonSavedMsg && (
+                      <p className="text-xs text-[#34D399]" role="status">
+                        {lessonSavedMsg}
+                      </p>
+                    )}
+
+                    {showLessonInput && onSaveLessonToReference ? (
+                      <div className="flex flex-col sm:flex-row gap-2">
+                        <input
+                          type="text"
+                          value={lessonDraft}
+                          onChange={(e) => setLessonDraft(e.target.value)}
+                          placeholder="What worked well or what would you reuse next time?"
+                          className="flex-1 min-h-[40px] px-3 py-1.5 rounded-lg bg-[#000000] border border-[#262626] text-xs text-[#F5F5F5]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!lessonDraft.trim()) return;
+                            onSaveLessonToReference(
+                              `Lesson: ${selectedProject.title}`,
+                              'Lessons',
+                              lessonDraft.trim(),
+                              selectedProject.driveLinks
+                            );
+                            setLessonDraft('');
+                            setShowLessonInput(false);
+                            setLessonSavedMsg('Saved lesson to Reference A–Z.');
+                          }}
+                          className="min-h-[40px] px-3 py-1.5 rounded-lg bg-[#34D399] text-[#000000] text-xs font-semibold whitespace-nowrap shrink-0"
+                        >
+                          Save Lesson
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCompletionPromptProjectId(null);
+                            nextActionInputRef.current?.focus();
+                          }}
+                          className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#000000] border border-[#262626] text-xs font-medium text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 transition-colors whitespace-nowrap shrink-0"
+                        >
+                          Add Next Step
+                        </button>
+                        {selectedProject.status === 'active' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onUpdateProject(selectedProject.id, { status: 'completed' });
+                              setCompletionPromptProjectId(null);
+                            }}
+                            className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#34D399] text-[#000000] text-xs font-semibold hover:bg-[#34D399]/90 transition-colors whitespace-nowrap shrink-0"
+                          >
+                            Mark Project Complete
+                          </button>
+                        )}
+                        {onSaveLessonToReference && (
+                          <button
+                            type="button"
+                            onClick={() => setShowLessonInput(true)}
+                            className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#000000] border border-[#262626] text-xs font-medium text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                          >
+                            <BookOpen className="w-3.5 h-3.5 text-[#38BDF8]" aria-hidden="true" />
+                            <span>Capture Lesson to Reference</span>
+                          </button>
+                        )}
+                        {onShareProjectWin && (
+                          <button
+                            type="button"
+                            onClick={onShareProjectWin}
+                            className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#000000] border border-[#262626] text-xs font-medium text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                          >
+                            <Share2 className="w-3.5 h-3.5 text-[#34D399]" aria-hidden="true" />
+                            <span>Share Win</span>
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 <form onSubmit={handleAddProjectAction} className="flex flex-col sm:flex-row gap-2">
                   <input
+                    ref={nextActionInputRef}
                     type="text"
                     value={newActionTitle}
                     onChange={(e) => setNewActionTitle(e.target.value)}
@@ -599,6 +775,78 @@ export function ProjectsView({
                   placeholder="Reference notes, constraints, links, or specs supporting this project..."
                   className="w-full px-3.5 py-2.5 rounded-xl bg-[#000000] border border-[#262626] text-sm text-[#F5F5F5] placeholder-[#A3A3A3]/50 focus:outline-none focus:border-[#E5E5E5]"
                 />
+
+                {/* Google Drive / Docs / Sheets Attachments */}
+                <div className="space-y-2 pt-1">
+                  {selectedProject.driveLinks && selectedProject.driveLinks.length > 0 && (
+                    <div className="flex flex-wrap gap-2">
+                      {selectedProject.driveLinks.map((link) => (
+                        <div
+                          key={link.id}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#000000] border border-[#262626] text-xs"
+                        >
+                          <a
+                            href={link.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 text-[#38BDF8] hover:underline"
+                          >
+                            <Link2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                            <span className="max-w-[180px] truncate">{link.title}</span>
+                            <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onUpdateProject(selectedProject.id, {
+                                driveLinks: (selectedProject.driveLinks || []).filter(
+                                  (d) => d.id !== link.id
+                                ),
+                              })
+                            }
+                            aria-label={`Remove attachment ${link.title}`}
+                            className="p-0.5 text-[#A3A3A3] hover:text-[#FB7185]"
+                          >
+                            <X className="w-3 h-3" aria-hidden="true" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  <form onSubmit={handleAddDriveLink} className="flex flex-col sm:flex-row gap-2">
+                    <input
+                      type="url"
+                      value={driveUrlInput}
+                      onChange={(e) => {
+                        setDriveUrlInput(e.target.value);
+                        if (driveError) setDriveError('');
+                      }}
+                      placeholder="Attach Google Drive, Docs, Sheets, or reference URL..."
+                      aria-label="Google Drive or Docs URL"
+                      className="flex-1 min-h-[40px] px-3 py-1.5 rounded-xl bg-[#000000] border border-[#262626] text-xs text-[#F5F5F5] placeholder-[#A3A3A3]/60"
+                    />
+                    <input
+                      type="text"
+                      value={driveTitleInput}
+                      onChange={(e) => setDriveTitleInput(e.target.value)}
+                      placeholder="Label (optional)"
+                      aria-label="Attachment label"
+                      className="sm:w-36 min-h-[40px] px-3 py-1.5 rounded-xl bg-[#000000] border border-[#262626] text-xs text-[#F5F5F5] placeholder-[#A3A3A3]/60"
+                    />
+                    <button
+                      type="submit"
+                      className="min-h-[40px] px-3 py-1.5 rounded-xl bg-[#181818] border border-[#262626] text-xs font-medium text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 transition-colors whitespace-nowrap shrink-0"
+                    >
+                      Attach Link
+                    </button>
+                  </form>
+                  {driveError && (
+                    <p className="text-xs text-[#FB7185]" role="alert">
+                      {driveError}
+                    </p>
+                  )}
+                </div>
                 <VoiceNoteRecorder
                   compact
                   label="Record Project Voice Note"

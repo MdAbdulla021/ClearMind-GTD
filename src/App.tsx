@@ -8,6 +8,7 @@ import {
   signOut,
 } from 'firebase/auth';
 import { AuthGateScreen } from './components/AuthGateScreen';
+import { CommandSearchOverlay } from './components/CommandSearchOverlay';
 import { InboxView } from './components/InboxView';
 import { LockScreen } from './components/LockScreen';
 import { MoreView } from './components/MoreView';
@@ -49,7 +50,25 @@ import {
   clearGoogleTokenSession,
   saveGoogleTokenSession,
 } from './utils/googleApi';
+import {
+  DEFAULT_FREQUENT_PLACES,
+  loadFrequentPlaces,
+  saveFrequentPlaces,
+} from './utils/googleLinks';
 import { getProjectsMissingNextAction } from './utils/gtdLogic';
+import {
+  DEFAULT_REMINDER_SCHEDULE,
+  dismissPostMeetingTrigger,
+  getEndowedWeeklyReviewChecks,
+  loadHookMomentum,
+  loadReminderSchedule,
+  parseWebShareParams,
+  recordClarifiedMomentum,
+  recordWeeklyReviewMomentum,
+  saveReminderSchedule,
+  type HookMomentumState,
+  type HookReminderSchedule,
+} from './utils/hookEngine';
 import {
   INITIAL_NAV_SNAPSHOT,
   buildBrowserNavState,
@@ -194,6 +213,14 @@ export default function App() {
 
   const [nav, setNav] = useState<AppNavSnapshot>(INITIAL_NAV_SNAPSHOT);
   const [captureVoiceMode, setCaptureVoiceMode] = useState(false);
+  const [captureInitialText, setCaptureInitialText] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [frequentPlaces, setFrequentPlaces] = useState<string[]>(DEFAULT_FREQUENT_PLACES);
+  const [momentum, setMomentum] = useState<HookMomentumState>(() => loadHookMomentum());
+  const [reminderSchedule, setReminderSchedule] = useState<HookReminderSchedule>(
+    DEFAULT_REMINDER_SCHEDULE
+  );
+  const handledShareRef = useRef(false);
   const navStackRef = useRef<AppNavSnapshot[]>([INITIAL_NAV_SNAPSHOT]);
   const navIndexRef = useRef<number>(0);
   const navRef = useRef<AppNavSnapshot>(nav);
@@ -201,6 +228,18 @@ export default function App() {
 
   const isLocked = Boolean(lockConfig?.enabled && !unlocked);
   const workspaceActive = Boolean(activeOwner && !isLocked);
+
+  useEffect(() => {
+    if (!activeOwner) {
+      setFrequentPlaces(DEFAULT_FREQUENT_PLACES);
+      setMomentum(loadHookMomentum());
+      setReminderSchedule(DEFAULT_REMINDER_SCHEDULE);
+      return;
+    }
+    setFrequentPlaces(loadFrequentPlaces(activeOwner.uid));
+    setMomentum(loadHookMomentum(activeOwner.uid));
+    setReminderSchedule(loadReminderSchedule(activeOwner.uid));
+  }, [activeOwner]);
 
   const google = useGoogleIntegrations({
     cloudOwner,
@@ -317,10 +356,42 @@ export default function App() {
     [store.waitingFor]
   );
 
-  // Desktop keyboard shortcuts: N = Quick Capture, V = Voice Capture, P = Process Inbox
+  const endowedReviewStepIds = useMemo(
+    () => getEndowedWeeklyReviewChecks(store),
+    [store]
+  );
+
+  // Ingest PWA Web Share Target parameters into ClearMind Inbox cleanly
+  useEffect(() => {
+    if (!workspaceActive || handledShareRef.current || typeof window === 'undefined') {
+      return;
+    }
+    const shared = parseWebShareParams(window.location.search);
+    if (!shared) return;
+    handledShareRef.current = true;
+    gtd.addToInbox(shared.text, shared.notes, undefined, {
+      source: 'web-share',
+      sharedUrl: shared.sharedUrl,
+      detectedLocation: shared.detectedLocation,
+    });
+    const cleanUrl = `${window.location.pathname}${window.location.hash || ''}`;
+    window.history.replaceState(
+      buildBrowserNavState(navIndexRef.current, navRef.current),
+      '',
+      cleanUrl
+    );
+    navigateTo({ activeTab: 'inbox' });
+  }, [workspaceActive, gtd, navigateTo]);
+
+  // Desktop keyboard shortcuts: N = Quick Capture, V = Voice Capture, P = Process Inbox, / or Cmd+K = Search
   useEffect(() => {
     if (!activeOwner || isLocked) return;
     const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setSearchOpen((prev) => !prev);
+        return;
+      }
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName;
@@ -332,13 +403,18 @@ export default function App() {
       ) {
         return;
       }
-      if (nav.captureOpen || nav.processOpen || nav.mindSweepOpen) return;
+      if (nav.captureOpen || nav.processOpen || nav.mindSweepOpen || searchOpen) return;
 
-      if (e.key === 'n' || e.key === 'N') {
+      if (e.key === '/') {
         e.preventDefault();
+        setSearchOpen(true);
+      } else if (e.key === 'n' || e.key === 'N') {
+        e.preventDefault();
+        setCaptureInitialText('');
         navigateTo({ captureOpen: true }, { voiceMode: false });
       } else if (e.key === 'v' || e.key === 'V') {
         e.preventDefault();
+        setCaptureInitialText('');
         navigateTo({ captureOpen: true }, { voiceMode: true });
       } else if (e.key === 'p' || e.key === 'P') {
         e.preventDefault();
@@ -354,6 +430,7 @@ export default function App() {
     nav.captureOpen,
     nav.processOpen,
     nav.mindSweepOpen,
+    searchOpen,
     navigateTo,
   ]);
 
@@ -488,9 +565,29 @@ export default function App() {
     void google.completeSourceInboxTaskIfConfigured(target);
   };
 
+  const bumpClarifiedMomentum = (isTwoMinWin = false) => {
+    setMomentum(recordClarifiedMomentum(activeOwner?.uid, isTwoMinWin));
+  };
+
+  const handleSaveFrequentPlaces = (nextPlaces: string[]) => {
+    const saved = saveFrequentPlaces(activeOwner?.uid, nextPlaces);
+    setFrequentPlaces(saved);
+  };
+
+  const handleSaveReminderSchedule = (nextSchedule: HookReminderSchedule) => {
+    const saved = saveReminderSchedule(activeOwner?.uid, nextSchedule);
+    setReminderSchedule(saved);
+  };
+
+  const handleFinishWeeklyReview = () => {
+    gtd.finishWeeklyReview();
+    setMomentum(recordWeeklyReviewMomentum(activeOwner?.uid));
+  };
+
   const handleProcessTrash = (inboxId: string) => {
     const target = store.inbox.find((i) => i.id === inboxId);
     gtd.processInboxToTrash(inboxId);
+    bumpClarifiedMomentum(false);
     void google.completeSourceInboxTaskIfConfigured(target);
   };
 
@@ -503,6 +600,7 @@ export default function App() {
   ) => {
     const target = store.inbox.find((i) => i.id === inboxId);
     gtd.processInboxToSomeday(inboxId, title, category, notes, keepVoiceNote);
+    bumpClarifiedMomentum(false);
     void google.completeSourceInboxTaskIfConfigured(target);
   };
 
@@ -522,6 +620,7 @@ export default function App() {
       notes,
       keepVoiceNote
     );
+    bumpClarifiedMomentum(false);
     void google.completeSourceInboxTaskIfConfigured(target);
     if (alsoAddCalendar) {
       void google.pushTicklerReminderToCalendar(
@@ -542,6 +641,7 @@ export default function App() {
   ) => {
     const target = store.inbox.find((i) => i.id === inboxId);
     gtd.processInboxToReference(inboxId, title, tag, content, keepVoiceNote);
+    bumpClarifiedMomentum(false);
     void google.completeSourceInboxTaskIfConfigured(target);
   };
 
@@ -558,6 +658,7 @@ export default function App() {
       projectId,
       keepVoiceNote
     );
+    bumpClarifiedMomentum(true);
     void google.completeSourceInboxTaskIfConfigured(target);
   };
 
@@ -578,6 +679,7 @@ export default function App() {
       projectId,
       keepVoiceNote
     );
+    bumpClarifiedMomentum(false);
     void google.completeSourceInboxTaskIfConfigured(target);
   };
 
@@ -588,11 +690,13 @@ export default function App() {
       dateISO: string;
       timeLabel?: string;
       kind: CalendarItemKind;
+      location?: string;
     },
     alsoAddToGoogle?: boolean
   ) => {
     const target = store.inbox.find((i) => i.id === inboxId);
     const created = gtd.processInboxToCalendar(inboxId, ev);
+    bumpClarifiedMomentum(false);
     void google.completeSourceInboxTaskIfConfigured(target);
     if (alsoAddToGoogle) {
       void google.pushCalendarEvent(created.id, ev);
@@ -621,6 +725,7 @@ export default function App() {
       action,
       keepVoiceNote
     );
+    bumpClarifiedMomentum(false);
     void google.completeSourceInboxTaskIfConfigured(target);
     void google.pushNewNextAction(created);
   };
@@ -877,10 +982,14 @@ export default function App() {
       <DesktopSidebar
         activeTab={nav.activeTab}
         onSelectTab={handleSelectTab}
-        onOpenCapture={() => navigateTo({ captureOpen: true }, { voiceMode: false })}
-        onOpenVoiceCapture={() =>
-          navigateTo({ captureOpen: true }, { voiceMode: true })
-        }
+        onOpenCapture={() => {
+          setCaptureInitialText('');
+          navigateTo({ captureOpen: true }, { voiceMode: false });
+        }}
+        onOpenVoiceCapture={() => {
+          setCaptureInitialText('');
+          navigateTo({ captureOpen: true }, { voiceMode: true });
+        }}
         onOpenProcess={() => navigateTo({ processOpen: true })}
         onSelectMoreSection={(section) =>
           navigateTo({ activeTab: 'more', moreSection: section })
@@ -901,6 +1010,7 @@ export default function App() {
           isGuest={Boolean(activeOwner.isGuest)}
           onSignInFromGuest={() => void handleGoogleSignIn()}
           onShareApp={() => setShareKind('app')}
+          onOpenSearch={() => setSearchOpen(true)}
           lockEnabled={Boolean(lockConfig?.enabled)}
           onLockNow={handleLockNow}
           onSignOut={() => void handleSignOut()}
@@ -914,14 +1024,34 @@ export default function App() {
                 nextActions={store.nextActions}
                 projects={store.projects}
                 inbox={store.inbox}
+                waitingFor={store.waitingFor}
+                someday={store.someday}
+                tickler={store.tickler}
+                weeklyReview={store.weeklyReview}
+                momentum={momentum}
+                dismissedPostMeetingIds={reminderSchedule.dismissedPostMeetingIds}
+                onDismissPostMeeting={(eventId) =>
+                  setReminderSchedule(dismissPostMeetingTrigger(activeOwner.uid, eventId))
+                }
+                onCapturePostMeeting={(title) => {
+                  setCaptureInitialText(`Follow up from "${title}": `);
+                  navigateTo({ captureOpen: true }, { voiceMode: false });
+                }}
+                onDelegatePostMeeting={(title) => {
+                  setCaptureInitialText(`Waiting on after "${title}": `);
+                  navigateTo({ activeTab: 'more', moreSection: 'waiting' });
+                }}
                 onToggleActionComplete={handleToggleNextActionComplete}
                 onAddCalendarEvent={handleAddCalendarEvent}
                 onDeleteCalendarEvent={handleDeleteCalendarEvent}
                 onGoToInbox={() => navigateTo({ activeTab: 'inbox' })}
                 onStartProcess={() => navigateTo({ processOpen: true })}
+                onNavigateTab={handleJump}
+                onBlockWeeklyReview={() => google.blockWeeklyReviewOnCalendar(30, 7)}
                 googleConnected={google.connected}
                 googleConnecting={google.connecting}
                 googleCalendarEnabled={google.config.calendarEnabled}
+                googleCalendarLookaheadDays={google.config.calendarLookaheadDays}
                 googleSyncState={google.syncState}
                 googleSyncError={google.syncError}
                 googleErrorHelpUrl={google.errorHelpUrl}
@@ -938,6 +1068,7 @@ export default function App() {
               <InboxView
                 inbox={store.inbox}
                 ownerUid={activeOwner.uid}
+                clarifiedThisWeek={momentum.clarifiedThisWeek}
                 mindSweepOpen={nav.mindSweepOpen}
                 onOpenMindSweep={() => navigateTo({ mindSweepOpen: true })}
                 onCloseMindSweep={() =>
@@ -947,6 +1078,8 @@ export default function App() {
                 onAddManyToInbox={gtd.addManyToInbox}
                 onDeleteInboxItem={handleDeleteInboxItem}
                 onStartProcess={() => navigateTo({ processOpen: true })}
+                onBlockWeeklyReview={() => google.blockWeeklyReviewOnCalendar(30, 7)}
+                onOpenTickler={() => handleJump('more', 'tickler')}
                 onShareInboxZero={() => setShareKind('inbox-zero')}
                 googleConnected={google.connected}
                 googleConnecting={google.connecting}
@@ -967,6 +1100,7 @@ export default function App() {
               <NextActionsView
                 nextActions={store.nextActions}
                 projects={store.projects}
+                frequentPlaces={frequentPlaces}
                 onToggleComplete={handleToggleNextActionComplete}
                 onDeleteAction={handleDeleteNextAction}
                 onAddAction={handleAddNextAction}
@@ -1009,6 +1143,10 @@ export default function App() {
                 onDeleteProjectVoiceNote={gtd.deleteProjectVoiceNote}
                 onAddNextAction={handleAddNextAction}
                 onToggleNextActionComplete={handleToggleNextActionComplete}
+                onSaveLessonToReference={(title, tag, content, driveLinks) =>
+                  gtd.addReferenceNote(title, tag, content, undefined, driveLinks)
+                }
+                onShareProjectWin={() => setShareKind('weekly-review')}
               />
             )}
 
@@ -1053,7 +1191,9 @@ export default function App() {
                 onUpdateHorizonsText={gtd.updateHorizonsText}
                 onToggleReviewStep={gtd.toggleWeeklyReviewStep}
                 onUpdateReviewNote={gtd.updateWeeklyReviewNote}
-                onFinishReview={gtd.finishWeeklyReview}
+                onFinishReview={handleFinishWeeklyReview}
+                endowedReviewStepIds={endowedReviewStepIds}
+                onBlockWeeklyReview={() => google.blockWeeklyReviewOnCalendar(30, 7)}
                 userEmail={activeOwner.email}
                 syncStatus={syncStatus}
                 onSignOut={() => void handleSignOut()}
@@ -1061,6 +1201,10 @@ export default function App() {
                 onSignInFromGuest={() => void handleGoogleSignIn()}
                 onShareApp={() => setShareKind('app')}
                 onShareWeeklyReview={() => setShareKind('weekly-review')}
+                frequentPlaces={frequentPlaces}
+                onSaveFrequentPlaces={handleSaveFrequentPlaces}
+                reminderSchedule={reminderSchedule}
+                onSaveReminderSchedule={handleSaveReminderSchedule}
                 lockEnabled={Boolean(lockConfig?.enabled)}
                 lockHint={lockConfig?.hint}
                 onEnableLock={handleEnableLock}
@@ -1085,17 +1229,26 @@ export default function App() {
       />
 
       <FloatingCaptureButton
-        onClick={() => navigateTo({ captureOpen: true }, { voiceMode: false })}
-        onVoiceClick={() =>
-          navigateTo({ captureOpen: true }, { voiceMode: true })
-        }
+        onClick={() => {
+          setCaptureInitialText('');
+          navigateTo({ captureOpen: true }, { voiceMode: false });
+        }}
+        onVoiceClick={() => {
+          setCaptureInitialText('');
+          navigateTo({ captureOpen: true }, { voiceMode: true });
+        }}
       />
 
       <QuickCaptureModal
         open={nav.captureOpen}
         ownerUid={activeOwner.uid}
         initialVoiceMode={captureVoiceMode}
-        onClose={() => popOrNavigateTo({ ...nav, captureOpen: false })}
+        initialText={captureInitialText}
+        frequentPlaces={frequentPlaces}
+        onClose={() => {
+          setCaptureInitialText('');
+          popOrNavigateTo({ ...nav, captureOpen: false });
+        }}
         onCapture={gtd.addToInbox}
       />
 
@@ -1103,6 +1256,8 @@ export default function App() {
         open={nav.processOpen}
         inbox={store.inbox}
         projects={store.projects}
+        frequentPlaces={frequentPlaces}
+        clarifiedThisWeek={momentum.clarifiedThisWeek}
         onClose={() => popOrNavigateTo({ ...nav, processOpen: false })}
         onTrash={handleProcessTrash}
         onSomeday={handleProcessSomeday}
@@ -1113,9 +1268,41 @@ export default function App() {
         onDeferCalendar={handleProcessDeferCalendar}
         onDeferNextAction={handleProcessDeferNextAction}
         onCreateProject={gtd.createProject}
+        onBlockWeeklyReview={() => google.blockWeeklyReviewOnCalendar(30, 7)}
+        onOpenTickler={() => {
+          popOrNavigateTo({ ...nav, processOpen: false });
+          handleJump('more', 'tickler');
+        }}
         googleCalendarConnected={
           google.connected && google.config.calendarEnabled
         }
+      />
+
+      <CommandSearchOverlay
+        open={searchOpen}
+        store={store}
+        frequentPlaces={frequentPlaces}
+        onClose={() => setSearchOpen(false)}
+        onNavigate={(tab, moreSection, projectId) => {
+          setSearchOpen(false);
+          if (tab === 'projects' && projectId) {
+            navigateTo({
+              activeTab: 'projects',
+              selectedProjectId: projectId,
+              mobileProjectDetail: true,
+              captureOpen: false,
+              processOpen: false,
+              mindSweepOpen: false,
+            });
+            return;
+          }
+          handleJump(tab, moreSection);
+        }}
+        onQuickCapture={(prefillText) => {
+          setSearchOpen(false);
+          setCaptureInitialText(prefillText || '');
+          navigateTo({ captureOpen: true }, { voiceMode: false });
+        }}
       />
 
       <ShareModal

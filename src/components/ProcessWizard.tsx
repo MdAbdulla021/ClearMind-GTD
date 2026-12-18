@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Archive,
@@ -7,11 +7,13 @@ import {
   CheckCircle2,
   Clock,
   FolderPlus,
+  MapPin,
   Pause,
   Play,
   Sparkles,
   Trash2,
   UserCheck,
+  Wand2,
   X,
 } from 'lucide-react';
 import type {
@@ -24,12 +26,18 @@ import type {
   SomedayCategory,
   TimeEstimate,
 } from '../types/gtd';
+import { parseGoogleMapsShareOrText } from '../utils/googleLinks';
 import {
   ALL_CONTEXTS,
   addDaysToISO,
   getActionClarityHint,
   getLocalTodayISO,
 } from '../utils/gtdLogic';
+import {
+  getInboxZeroReflection,
+  heuristicClarifySuggestion,
+  type AiClarifySuggestion,
+} from '../utils/hookEngine';
 import { appendDictatedText } from '../utils/voiceLogic';
 import { VoiceMicButton, VoiceNotePlayer } from './VoiceControls';
 
@@ -37,6 +45,8 @@ interface ProcessWizardProps {
   open: boolean;
   inbox: InboxItem[];
   projects: Project[];
+  frequentPlaces?: string[];
+  clarifiedThisWeek?: number;
   onClose: () => void;
   onTrash: (inboxId: string) => void;
   onSomeday: (
@@ -77,7 +87,13 @@ interface ProcessWizardProps {
   ) => void;
   onDeferCalendar: (
     inboxId: string,
-    ev: { title: string; dateISO: string; timeLabel?: string; kind: CalendarItemKind },
+    ev: {
+      title: string;
+      dateISO: string;
+      timeLabel?: string;
+      kind: CalendarItemKind;
+      location?: string;
+    },
     alsoAddToGoogle?: boolean
   ) => void;
   googleCalendarConnected?: boolean;
@@ -98,6 +114,10 @@ interface ProcessWizardProps {
     keepVoiceNote?: boolean
   ) => void;
   onCreateProject: (title: string, outcome: string) => string;
+  onBlockWeeklyReview?: () => Promise<
+    { ok: boolean; targetDateISO: string; syncedToGoogle: boolean } | void
+  >;
+  onOpenTickler?: () => void;
 }
 
 type StepMode =
@@ -125,6 +145,8 @@ export function ProcessWizard({
   open,
   inbox,
   projects,
+  frequentPlaces = ['Home', 'Office', 'Grocery', 'Pharmacy'],
+  clarifiedThisWeek = 0,
   onClose,
   onTrash,
   onSomeday,
@@ -136,11 +158,22 @@ export function ProcessWizard({
   onDeferNextAction,
   onCreateProject,
   googleCalendarConnected = false,
+  onBlockWeeklyReview,
+  onOpenTickler,
 }: ProcessWizardProps) {
   const currentItem = inbox[0];
   const todayISO = getLocalTodayISO();
 
   const [step, setStep] = useState<StepMode>('root');
+
+  // Swipe gesture state for root card
+  const swipeStartXRef = useRef<number | null>(null);
+  const [swipeDx, setSwipeDx] = useState(0);
+
+  // Opt-in AI Clarify Assist state
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiNotice, setAiNotice] = useState<string | null>(null);
+  const [aiSuggestion, setAiSuggestion] = useState<AiClarifySuggestion | null>(null);
 
   // Actionable clarify fields
   const [isMultiStep, setIsMultiStep] = useState(false);
@@ -159,9 +192,10 @@ export function ProcessWizard({
   const [refTag, setRefTag] = useState('General');
   const [refContent, setRefContent] = useState('');
 
-  // 2-min timer
+  // 2-min timer + celebration
   const [secondsLeft, setSecondsLeft] = useState(120);
   const [timerRunning, setTimerRunning] = useState(false);
+  const [twoMinBanner, setTwoMinBanner] = useState<string | null>(null);
 
   // Delegate form
   const [delegatePerson, setDelegatePerson] = useState('');
@@ -185,12 +219,28 @@ export function ProcessWizard({
   const [ticklerAddCalendar, setTicklerAddCalendar] = useState(false);
   const [deferAlsoGoogleCal, setDeferAlsoGoogleCal] = useState(true);
 
+  const [reviewBookedMsg, setReviewBookedMsg] = useState<string | null>(null);
   const [formError, setFormError] = useState('');
+
+  const zeroReflection = useMemo(
+    () => getInboxZeroReflection(clarifiedThisWeek),
+    [clarifiedThisWeek]
+  );
 
   // Reset wizard fields whenever top item changes or modal opens
   useEffect(() => {
     if (!open || !currentItem) return;
+    const mapsFromItem = parseGoogleMapsShareOrText(
+      `${currentItem.text} ${currentItem.notes || ''} ${currentItem.sharedUrl || ''}`
+    );
+    const detectedPlace =
+      currentItem.detectedLocation || mapsFromItem.placeName || '';
+
     setStep('root');
+    setSwipeDx(0);
+    setAiLoading(false);
+    setAiNotice(null);
+    setAiSuggestion(null);
     setIsMultiStep(false);
     setSelectedProjectId('');
     setNewProjectTitle('');
@@ -199,7 +249,7 @@ export function ProcessWizard({
     setSomedayCat('Ideas');
     setTicklerDate(addDaysToISO(getLocalTodayISO(), 7));
     setRefTag('General');
-    setRefContent(currentItem.notes || '');
+    setRefContent(currentItem.notes || currentItem.sharedUrl || '');
     setSecondsLeft(120);
     setTimerRunning(false);
     setDelegatePerson('');
@@ -207,12 +257,12 @@ export function ProcessWizard({
     setCalDate(getLocalTodayISO());
     setCalTime('');
     setCalKind('appointment');
-    setContext('@At Computer');
+    setContext(detectedPlace ? '@Errands' : '@At Computer');
     setTimeMinutes(15);
     setEnergy('medium');
     setPriority('medium');
     setPhoneNumber('');
-    setErrandLocation('');
+    setErrandLocation(detectedPlace);
     setAgendaPerson('');
     setKeepVoiceAudio(true);
     setKeepActionVoiceAudio(false);
@@ -220,6 +270,13 @@ export function ProcessWizard({
     setDeferAlsoGoogleCal(true);
     setFormError('');
   }, [open, currentItem?.id]);
+
+  useEffect(() => {
+    if (!open) {
+      setTwoMinBanner(null);
+      setReviewBookedMsg(null);
+    }
+  }, [open]);
 
   // 2-Minute Countdown Timer
   useEffect(() => {
@@ -269,6 +326,134 @@ export function ProcessWizard({
     return true;
   };
 
+  const runAiClarifyAssist = async () => {
+    if (!currentItem || aiLoading) return;
+    setAiLoading(true);
+    setAiNotice(null);
+
+    try {
+      const response = await fetch('/api/clarify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: currentItem.text,
+          notes: currentItem.notes,
+          projects: projects
+            .filter((p) => p.status === 'active')
+            .map((p) => p.title),
+          frequentPlaces,
+        }),
+      });
+
+      if (!response.ok) {
+        const data = (await response.json().catch(() => ({}))) as {
+          error?: string;
+        };
+        const fallback = heuristicClarifySuggestion(
+          currentItem.text,
+          currentItem.notes,
+          frequentPlaces
+        );
+        setAiSuggestion(fallback);
+        setAiNotice(
+          data.error ||
+            'AI assist unavailable — loaded instant local GTD suggestion (editable).'
+        );
+        return;
+      }
+
+      const data = (await response.json()) as AiClarifySuggestion;
+      setAiSuggestion(data);
+    } catch {
+      const fallback = heuristicClarifySuggestion(
+        currentItem.text,
+        currentItem.notes,
+        frequentPlaces
+      );
+      setAiSuggestion(fallback);
+      setAiNotice('Offline — loaded instant local GTD suggestion (editable).');
+    } finally {
+      setAiLoading(false);
+    }
+  };
+
+  const applyAiSuggestion = (sug: AiClarifySuggestion) => {
+    setActionTitle(sug.suggestedTitle || currentItem.text);
+    setContext(sug.suggestedContext);
+    setTimeMinutes(sug.timeMinutes);
+    setEnergy(sug.energy);
+    setPriority(sug.priority);
+    if (sug.suggestedLocation) setErrandLocation(sug.suggestedLocation);
+    if (sug.suggestedPerson) setDelegatePerson(sug.suggestedPerson);
+    if (sug.suggestedTag) setRefTag(sug.suggestedTag);
+    if (sug.isMultiStepProject) {
+      setIsMultiStep(true);
+      setSelectedProjectId('__NEW__');
+      setNewProjectTitle(sug.suggestedProjectTitle || currentItem.text);
+      setNewProjectOutcome(
+        sug.suggestedProjectOutcome || `Complete ${currentItem.text}`
+      );
+    }
+
+    switch (sug.recommendedBucket) {
+      case 'two-min':
+        setSecondsLeft(120);
+        setTimerRunning(true);
+        setStep('two-min-timer');
+        break;
+      case 'calendar':
+        setStep('calendar-form');
+        break;
+      case 'delegate':
+        setStep('delegate-form');
+        break;
+      case 'someday':
+        setStep('someday-form');
+        break;
+      case 'reference':
+        setStep('reference-form');
+        break;
+      case 'tickler':
+        setStep('tickler-form');
+        break;
+      default:
+        setStep('next-action-form');
+        break;
+    }
+  };
+
+  const handleRootPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    swipeStartXRef.current = e.clientX;
+  };
+  const handleRootPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (swipeStartXRef.current === null) return;
+    const dx = e.clientX - swipeStartXRef.current;
+    setSwipeDx(Math.max(-120, Math.min(120, dx)));
+  };
+  const handleRootPointerEnd = () => {
+    if (swipeStartXRef.current === null) return;
+    const dx = swipeDx;
+    swipeStartXRef.current = null;
+    setSwipeDx(0);
+    if (dx > 70) {
+      setStep('actionable');
+    } else if (dx < -70) {
+      setStep('non-actionable');
+    }
+  };
+
+  const handleBlockReview = async () => {
+    if (!onBlockWeeklyReview) return;
+    const res = await onBlockWeeklyReview();
+    if (res && res.ok) {
+      setReviewBookedMsg(
+        res.syncedToGoogle
+          ? `Weekly Review booked on Google Calendar (${res.targetDateISO}).`
+          : `Weekly Review added to Hard Landscape (${res.targetDateISO}).`
+      );
+    }
+  };
+
   const clarityHint = getActionClarityHint(actionTitle);
   const mins = Math.floor(secondsLeft / 60);
   const secs = String(secondsLeft % 60).padStart(2, '0');
@@ -284,8 +469,12 @@ export function ProcessWizard({
       }}
     >
       <div className="w-full md:max-w-2xl max-h-[92vh] flex flex-col bg-[#0D0D0D] border-t md:border border-[#262626] rounded-t-3xl md:rounded-2xl shadow-2xl overflow-hidden">
+        <div className="md:hidden pt-3 pb-1 flex justify-center">
+          <span className="w-10 h-1.5 rounded-full bg-[#262626]" />
+        </div>
+
         {/* Header */}
-        <div className="px-5 py-4 border-b border-[#262626] flex items-center justify-between">
+        <div className="px-5 py-3.5 border-b border-[#262626] flex items-center justify-between">
           <div>
             <h2
               id="process-wizard-title"
@@ -295,7 +484,7 @@ export function ProcessWizard({
             </h2>
             <p className="text-xs text-[#A3A3A3] mt-0.5 tabular-nums">
               {inbox.length > 0
-                ? `${inbox.length} ${inbox.length === 1 ? 'item' : 'items'} remaining · Top item first`
+                ? `${inbox.length} ${inbox.length === 1 ? 'item' : 'items'} left · Swipe or tap to clarify`
                 : 'Inbox Zero achieved'}
             </p>
           </div>
@@ -311,34 +500,101 @@ export function ProcessWizard({
 
         {/* Body */}
         <div className="p-5 overflow-y-auto space-y-5 flex-1">
+          {twoMinBanner && (
+            <div className="px-3.5 py-2.5 rounded-xl bg-[#34D399]/10 border border-[#34D399]/35 text-xs text-[#34D399] font-medium">
+              {twoMinBanner}
+            </div>
+          )}
+
           {!currentItem ? (
-            <div className="py-10 text-center space-y-3">
+            <div className="py-8 text-center space-y-4">
               <div className="w-12 h-12 rounded-full bg-[#34D399]/15 text-[#34D399] flex items-center justify-center mx-auto">
                 <CheckCircle2 className="w-6 h-6" aria-hidden="true" />
               </div>
-              <h3 className="text-lg font-semibold text-[#F5F5F5]">
-                Inbox is at Zero
-              </h3>
-              <p className="text-sm text-[#A3A3A3] max-w-sm mx-auto">
-                Every captured thought has been clarified and placed into a trusted GTD bucket.
-              </p>
-              <button
-                type="button"
-                onClick={onClose}
-                className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#E5E5E5] border border-[#E5E5E5] text-[#000000] text-sm font-semibold hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 hover:text-[#F5F5F5] transition-colors"
-              >
-                Done
-              </button>
+              <div className="space-y-1">
+                <h3 className="text-lg font-semibold text-[#F5F5F5]">
+                  {zeroReflection.title}
+                </h3>
+                <p className="text-sm text-[#A3A3A3] max-w-sm mx-auto">
+                  {zeroReflection.subtitle}
+                </p>
+                <p className="text-xs text-[#A3A3A3]/80 max-w-sm mx-auto">
+                  {zeroReflection.tip}
+                </p>
+              </div>
+
+              {reviewBookedMsg && (
+                <p className="text-xs text-[#38BDF8]">{reviewBookedMsg}</p>
+              )}
+
+              {/* Post-Reward Investment Prompts */}
+              <div className="pt-2 flex flex-wrap items-center justify-center gap-2.5">
+                {onBlockWeeklyReview && (
+                  <button
+                    type="button"
+                    onClick={() => void handleBlockReview()}
+                    className="min-h-[42px] px-4 py-2 rounded-xl bg-[#141414] border border-[#262626] text-xs font-medium text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 transition-colors"
+                  >
+                    Block 30m for Weekly Review on Calendar
+                  </button>
+                )}
+                {onOpenTickler && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenTickler();
+                    }}
+                    className="min-h-[42px] px-4 py-2 rounded-xl bg-[#141414] border border-[#262626] text-xs font-medium text-[#FBBF24] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 transition-colors"
+                  >
+                    File a Future Tickler
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="min-h-[42px] px-5 py-2 rounded-xl bg-[#E5E5E5] text-[#000000] text-xs font-semibold hover:bg-[#38BDF8] transition-colors"
+                >
+                  Done
+                </button>
+              </div>
             </div>
           ) : (
             <>
-              {/* Current Item Banner */}
-              <div className="p-4 rounded-xl bg-[#000000] border border-[#262626]">
+              {/* Swipeable Current Item Card */}
+              <div
+                onPointerDown={step === 'root' ? handleRootPointerDown : undefined}
+                onPointerMove={step === 'root' ? handleRootPointerMove : undefined}
+                onPointerUp={step === 'root' ? handleRootPointerEnd : undefined}
+                onPointerCancel={step === 'root' ? handleRootPointerEnd : undefined}
+                style={
+                  step === 'root' && swipeDx !== 0
+                    ? {
+                        transform: `translateX(${swipeDx}px) rotate(${swipeDx * 0.03}deg)`,
+                      }
+                    : undefined
+                }
+                className={`p-4 rounded-xl bg-[#000000] border transition-colors touch-pan-y select-none ${
+                  swipeDx > 40
+                    ? 'border-[#34D399]'
+                    : swipeDx < -40
+                    ? 'border-[#A78BFA]'
+                    : 'border-[#262626]'
+                }`}
+              >
                 <div className="flex items-center justify-between gap-2 text-xs text-[#A3A3A3] mb-1">
                   <span>Current Top Inbox Item</span>
-                  {currentItem.fromTickler && (
-                    <span className="text-[#FBBF24]">Surfaced from Tickler</span>
-                  )}
+                  <div className="flex items-center gap-2">
+                    {currentItem.fromTickler && (
+                      <span className="text-[#FBBF24]">Surfaced from Tickler</span>
+                    )}
+                    {currentItem.detectedLocation && (
+                      <span className="text-[#38BDF8] inline-flex items-center gap-1">
+                        <MapPin className="w-3 h-3" aria-hidden="true" />
+                        {currentItem.detectedLocation}
+                      </span>
+                    )}
+                  </div>
                 </div>
                 <p className="text-base font-semibold text-[#F5F5F5]">
                   {currentItem.text}
@@ -353,7 +609,71 @@ export function ProcessWizard({
                     <VoiceNotePlayer voiceNote={currentItem.voiceNote} compact />
                   </div>
                 )}
+
+                {step === 'root' && (
+                  <div className="mt-3 pt-2.5 border-t border-[#262626] flex items-center justify-between gap-2">
+                    <span className="text-[11px] text-[#A3A3A3]">
+                      Swipe left: Non-actionable · Swipe right: Actionable
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void runAiClarifyAssist()}
+                      disabled={aiLoading}
+                      className="min-h-[34px] px-3 py-1 rounded-full bg-[#141414] border border-[#262626] hover:border-[#38BDF8] text-xs font-medium text-[#38BDF8] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-50"
+                    >
+                      <Wand2 className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>{aiLoading ? 'Thinking...' : 'AI Clarify Assist'}</span>
+                    </button>
+                  </div>
+                )}
               </div>
+
+              {/* Opt-in AI Clarify Suggestion Card */}
+              {aiNotice && (
+                <p className="text-xs text-[#FBBF24]">{aiNotice}</p>
+              )}
+
+              {aiSuggestion && step === 'root' && (
+                <div className="p-4 rounded-xl bg-[#141414] border border-[#38BDF8]/40 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-[#38BDF8] flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                      Suggested Clarification
+                    </span>
+                    <span className="text-[11px] font-mono text-[#A3A3A3]">
+                      {aiSuggestion.recommendedBucket} · {aiSuggestion.suggestedContext} ·{' '}
+                      {aiSuggestion.timeMinutes >= 60
+                        ? '1h+'
+                        : `${aiSuggestion.timeMinutes}m`}
+                    </span>
+                  </div>
+                  <p className="text-sm font-medium text-[#F5F5F5]">
+                    {aiSuggestion.suggestedTitle}
+                  </p>
+                  <p className="text-xs text-[#A3A3A3]">{aiSuggestion.rationale}</p>
+                  {aiSuggestion.projectSteps.length > 0 && (
+                    <p className="text-xs text-[#A78BFA]">
+                      Project steps: {aiSuggestion.projectSteps.join(' → ')}
+                    </p>
+                  )}
+                  <div className="flex items-center justify-end gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setAiSuggestion(null)}
+                      className="min-h-[36px] px-3 rounded-lg text-xs text-[#A3A3A3] hover:text-[#F5F5F5]"
+                    >
+                      Ignore
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => applyAiSuggestion(aiSuggestion)}
+                      className="min-h-[36px] px-3.5 rounded-lg bg-[#E5E5E5] text-[#000000] text-xs font-semibold hover:bg-[#38BDF8] transition-colors"
+                    >
+                      Apply & Edit
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {formError && (
                 <p
@@ -364,7 +684,7 @@ export function ProcessWizard({
                 </p>
               )}
 
-              {/* STEP: ROOT QUESTION */}
+              {/* STEP: ROOT QUESTION + 1-TAP COLOR-CODED ACTION DECK */}
               {step === 'root' && (
                 <div className="space-y-4">
                   <p className="text-sm font-medium text-[#F5F5F5]">
@@ -374,7 +694,7 @@ export function ProcessWizard({
                     <button
                       type="button"
                       onClick={() => setStep('non-actionable')}
-                      className="min-h-[64px] p-4 rounded-xl bg-[#181818] border border-[#262626] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 text-left transition-colors"
+                      className="min-h-[60px] p-4 rounded-xl bg-[#181818] border border-[#262626] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 text-left transition-colors"
                     >
                       <span className="block text-sm font-semibold text-[#F5F5F5]">
                         No — Not Actionable
@@ -387,7 +707,7 @@ export function ProcessWizard({
                     <button
                       type="button"
                       onClick={() => setStep('actionable')}
-                      className="min-h-[64px] p-4 rounded-xl bg-[#181818] border border-[#262626] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 text-left transition-colors"
+                      className="min-h-[60px] p-4 rounded-xl bg-[#181818] border border-[#262626] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 text-left transition-colors"
                     >
                       <span className="block text-sm font-semibold text-[#F5F5F5]">
                         Yes — Actionable
@@ -396,6 +716,68 @@ export function ProcessWizard({
                         Define outcome, 2-min rule, delegate, or defer
                       </span>
                     </button>
+                  </div>
+
+                  {/* 1-Tap Tinder/Mailbox Quick Deck */}
+                  <div className="space-y-2 pt-1">
+                    <p className="text-[11px] font-medium text-[#A3A3A3]">
+                      Or 1-tap route directly
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSecondsLeft(120);
+                          setTimerRunning(true);
+                          setStep('two-min-timer');
+                        }}
+                        className="min-h-[38px] px-3 rounded-xl bg-[#141414] border border-[#262626] hover:border-[#34D399] text-xs font-medium text-[#34D399] whitespace-nowrap"
+                      >
+                        Do 2m
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setStep('next-action-form')}
+                        className="min-h-[38px] px-3 rounded-xl bg-[#141414] border border-[#262626] hover:border-[#38BDF8] text-xs font-medium text-[#38BDF8] whitespace-nowrap"
+                      >
+                        Next Action
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setStep('calendar-form')}
+                        className="min-h-[38px] px-3 rounded-xl bg-[#141414] border border-[#262626] hover:border-[#FB7185] text-xs font-medium text-[#FB7185] whitespace-nowrap"
+                      >
+                        Calendar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setStep('delegate-form')}
+                        className="min-h-[38px] px-3 rounded-xl bg-[#141414] border border-[#262626] hover:border-[#FBBF24] text-xs font-medium text-[#FBBF24] whitespace-nowrap"
+                      >
+                        Delegate
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setStep('someday-form')}
+                        className="min-h-[38px] px-3 rounded-xl bg-[#141414] border border-[#262626] hover:border-[#A78BFA] text-xs font-medium text-[#A78BFA] whitespace-nowrap"
+                      >
+                        Someday
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setStep('reference-form')}
+                        className="min-h-[38px] px-3 rounded-xl bg-[#141414] border border-[#262626] hover:border-[#E5E5E5] text-xs font-medium text-[#E5E5E5] whitespace-nowrap"
+                      >
+                        Reference
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onTrash(currentItem.id)}
+                        className="min-h-[38px] px-3 rounded-xl bg-[#141414] border border-[#262626] hover:border-[#FB7185] text-xs font-medium text-[#A3A3A3] hover:text-[#FB7185] whitespace-nowrap"
+                      >
+                        Trash
+                      </button>
+                    </div>
                   </div>
                 </div>
               )}
@@ -706,7 +1088,6 @@ export function ProcessWizard({
                     Back
                   </button>
 
-                  {/* Multi-step Project Check */}
                   <div className="p-3.5 rounded-xl bg-[#000000] border border-[#262626] space-y-3">
                     <label className="flex items-center gap-2.5 text-sm font-medium text-[#F5F5F5] cursor-pointer">
                       <input
@@ -767,7 +1148,6 @@ export function ProcessWizard({
                     )}
                   </div>
 
-                  {/* Next Physical Action */}
                   <div>
                     <label
                       htmlFor="proc-next-action-input"
@@ -801,7 +1181,6 @@ export function ProcessWizard({
                     )}
                   </div>
 
-                  {/* 3 GTD Action Paths: Do in 2 Min, Delegate, Defer */}
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
                     <button
                       type="button"
@@ -909,7 +1288,9 @@ export function ProcessWizard({
                       type="button"
                       onClick={() => {
                         const pid = ensureProjectId();
-                        onDoNowTwoMin(currentItem.id, actionTitle, pid);
+                        const titleDone = actionTitle.trim() || currentItem.text;
+                        onDoNowTwoMin(currentItem.id, titleDone, pid);
+                        setTwoMinBanner(`2-Minute Win logged: "${titleDone}"`);
                       }}
                       className="min-h-[44px] px-5 py-2 rounded-xl bg-[#34D399] text-[#000000] text-sm font-semibold hover:bg-[#34D399]/90 inline-flex items-center gap-2"
                     >
@@ -1031,24 +1412,25 @@ export function ProcessWizard({
                   </div>
 
                   <div>
-                    <label
-                      htmlFor="proc-context"
-                      className="block text-xs text-[#A3A3A3] mb-1.5"
-                    >
+                    <span className="block text-xs text-[#A3A3A3] mb-1.5">
                       Context List
-                    </label>
-                    <select
-                      id="proc-context"
-                      value={context}
-                      onChange={(e) => setContext(e.target.value as GtdContext)}
-                      className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-[#000000] border border-[#262626] text-sm text-[#F5F5F5]"
-                    >
+                    </span>
+                    <div className="flex flex-wrap gap-1.5">
                       {ALL_CONTEXTS.map((c) => (
-                        <option key={c} value={c}>
+                        <button
+                          key={c}
+                          type="button"
+                          onClick={() => setContext(c)}
+                          className={`min-h-[36px] px-3 rounded-full border text-xs font-medium whitespace-nowrap transition-colors ${
+                            context === c
+                              ? 'bg-[#38BDF8]/15 border-[#38BDF8] text-[#38BDF8] font-semibold'
+                              : 'bg-[#141414] border-[#262626] text-[#A3A3A3] hover:text-[#F5F5F5]'
+                          }`}
+                        >
                           {c}
-                        </option>
+                        </button>
                       ))}
-                    </select>
+                    </div>
                   </div>
 
                   {context === '@Calls' && (
@@ -1071,13 +1453,29 @@ export function ProcessWizard({
                   )}
 
                   {context === '@Errands' && (
-                    <div>
+                    <div className="space-y-2">
                       <label
                         htmlFor="proc-errand-loc"
-                        className="block text-xs text-[#A3A3A3] mb-1.5"
+                        className="block text-xs text-[#A3A3A3]"
                       >
-                        Errand stop / store (optional)
+                        Errand stop / store (1-tap frequent places or type any)
                       </label>
+                      <div className="flex flex-wrap gap-1.5">
+                        {frequentPlaces.map((place) => (
+                          <button
+                            key={place}
+                            type="button"
+                            onClick={() => setErrandLocation(place)}
+                            className={`min-h-[34px] px-3 rounded-full border text-xs font-medium whitespace-nowrap ${
+                              errandLocation === place
+                                ? 'bg-[#E5E5E5] border-[#E5E5E5] text-[#000000]'
+                                : 'bg-[#141414] border-[#262626] text-[#A3A3A3] hover:border-[#38BDF8]'
+                            }`}
+                          >
+                            {place}
+                          </button>
+                        ))}
+                      </div>
                       <input
                         id="proc-errand-loc"
                         type="text"
@@ -1291,6 +1689,7 @@ export function ProcessWizard({
                           dateISO: calDate || todayISO,
                           timeLabel: calTime.trim() || undefined,
                           kind: calKind,
+                          location: errandLocation.trim() || undefined,
                         },
                         googleCalendarConnected && deferAlsoGoogleCal
                       )

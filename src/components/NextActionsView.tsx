@@ -1,13 +1,20 @@
 import { useMemo, useState } from 'react';
 import {
   CheckCircle2,
+  Clock,
+  Mail,
   MapPin,
+  Navigation,
   Phone,
   Plus,
+  SlidersHorizontal,
   Trash2,
   Users,
+  X,
+  Zap,
 } from 'lucide-react';
 import type { GoogleSyncRunState } from '../hooks/useGoogleIntegrations';
+import { useActionFeedback } from '../hooks/useActionFeedback';
 import type {
   EnergyLevel,
   GtdContext,
@@ -16,8 +23,12 @@ import type {
   Project,
   TimeEstimate,
 } from '../types/gtd';
-import { ALL_CONTEXTS } from '../utils/gtdLogic';
-import { useActionFeedback } from '../hooks/useActionFeedback';
+import {
+  buildGmailComposeUrl,
+  buildGoogleMapsDirectionsUrl,
+  buildTelHref,
+} from '../utils/googleLinks';
+import { ALL_CONTEXTS, filterAndSortNextActions } from '../utils/gtdLogic';
 import { appendDictatedText } from '../utils/voiceLogic';
 import { GoogleSyncActionChip, GoogleSyncAlert } from './GoogleSyncBanner';
 import { VoiceMicButton, VoiceNotePlayer } from './VoiceControls';
@@ -25,6 +36,7 @@ import { VoiceMicButton, VoiceNotePlayer } from './VoiceControls';
 interface NextActionsViewProps {
   nextActions: NextAction[];
   projects: Project[];
+  frequentPlaces?: string[];
   onToggleComplete: (id: string) => void;
   onDeleteAction: (id: string) => void;
   onAddAction: (action: {
@@ -48,9 +60,25 @@ interface NextActionsViewProps {
   onSyncGoogleTasks: () => void;
 }
 
+const TIME_OPTIONS: Array<{ value: TimeEstimate | 'ALL'; label: string }> = [
+  { value: 'ALL', label: 'Any time' },
+  { value: 5, label: '5m' },
+  { value: 15, label: '15m' },
+  { value: 30, label: '30m' },
+  { value: 60, label: '1h+' },
+];
+
+const ENERGY_OPTIONS: Array<{ value: EnergyLevel | 'ALL'; label: string }> = [
+  { value: 'ALL', label: 'Any energy' },
+  { value: 'low', label: 'Low' },
+  { value: 'medium', label: 'Medium' },
+  { value: 'high', label: 'High' },
+];
+
 export function NextActionsView({
   nextActions,
   projects,
+  frequentPlaces = ['Home', 'Office', 'Grocery', 'Pharmacy'],
   onToggleComplete,
   onDeleteAction,
   onAddAction,
@@ -64,13 +92,17 @@ export function NextActionsView({
   onSyncGoogleTasks,
 }: NextActionsViewProps) {
   const [selectedContext, setSelectedContext] = useState<GtdContext | 'ALL'>('ALL');
+  const [maxTime, setMaxTime] = useState<TimeEstimate | 'ALL'>('ALL');
+  const [energy, setEnergy] = useState<EnergyLevel | 'ALL'>('ALL');
+  const [selectedPlace, setSelectedPlace] = useState<string>('ALL');
   const [showCompleted, setShowCompleted] = useState(false);
   const [showAddForm, setShowAddForm] = useState(false);
+  const [showMobileFilterSheet, setShowMobileFilterSheet] = useState(false);
 
   const [title, setTitle] = useState('');
   const [context, setContext] = useState<GtdContext>('@At Computer');
   const [timeMinutes, setTimeMinutes] = useState<TimeEstimate>(15);
-  const [energy, setEnergy] = useState<EnergyLevel>('medium');
+  const [energyInput, setEnergyInput] = useState<EnergyLevel>('medium');
   const [priority, setPriority] = useState<PriorityLevel>('medium');
   const [projectId, setProjectId] = useState('');
   const [phoneNumber, setPhoneNumber] = useState('');
@@ -91,6 +123,19 @@ export function NextActionsView({
     [nextActions]
   );
 
+  const filteredOpenActions = useMemo(() => {
+    const byCriteria = filterAndSortNextActions(openActions, {
+      context: selectedContext,
+      maxTime,
+      energy,
+    });
+    if (selectedPlace === 'ALL') return byCriteria;
+    return byCriteria.filter(
+      (a) =>
+        a.errandLocation?.toLowerCase() === selectedPlace.toLowerCase()
+    );
+  }, [openActions, selectedContext, maxTime, energy, selectedPlace]);
+
   const completedActions = useMemo(
     () => nextActions.filter((a) => a.completed),
     [nextActions]
@@ -109,7 +154,7 @@ export function NextActionsView({
       title: title.trim(),
       context,
       timeMinutes,
-      energy,
+      energy: energyInput,
       priority,
       projectId: projectId || undefined,
       phoneNumber: phoneNumber.trim() || undefined,
@@ -125,6 +170,19 @@ export function NextActionsView({
     setShowAddForm(false);
   };
 
+  const hasFilters =
+    selectedContext !== 'ALL' ||
+    maxTime !== 'ALL' ||
+    energy !== 'ALL' ||
+    selectedPlace !== 'ALL';
+
+  const resetFilters = () => {
+    setSelectedContext('ALL');
+    setMaxTime('ALL');
+    setEnergy('ALL');
+    setSelectedPlace('ALL');
+  };
+
   return (
     <div className="space-y-6">
       <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
@@ -135,12 +193,12 @@ export function NextActionsView({
           <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-[#F5F5F5] mt-1">
             Next Actions{' '}
             <span className="font-mono text-xl tabular-nums text-[#E5E5E5] font-medium">
-              ({openActions.length})
+              ({filteredOpenActions.length})
             </span>
           </h1>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
           <GoogleSyncActionChip
             connected={googleConnected}
             connecting={googleConnecting}
@@ -186,41 +244,141 @@ export function NextActionsView({
         onRetry={onSyncGoogleTasks}
       />
 
-      {/* Context Filter Bar */}
-      <div
-        className="flex flex-wrap gap-1.5"
-        role="group"
-        aria-label="Filter next actions by context"
-      >
-        <button
-          type="button"
-          onClick={() => setSelectedContext('ALL')}
-          className={`min-h-[38px] px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors whitespace-nowrap ${
-            selectedContext === 'ALL'
-              ? 'bg-[#38BDF8]/15 border-[#38BDF8] text-[#38BDF8] font-semibold'
-              : 'bg-[#0D0D0D] border-[#262626] text-[#A3A3A3] hover:text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10'
-          }`}
+      {/* Horizontal 1-Tap Context & Criteria Chips (Google Maps style) */}
+      <div className="space-y-2.5">
+        <div
+          className="flex items-center gap-1.5 overflow-x-auto pb-1"
+          role="group"
+          aria-label="Filter next actions by context"
         >
-          All ({openActions.length})
-        </button>
-        {ALL_CONTEXTS.map((ctx) => {
-          const count = openActions.filter((a) => a.context === ctx).length;
-          return (
+          <button
+            type="button"
+            onClick={() => setSelectedContext('ALL')}
+            className={`min-h-[36px] px-3 py-1.5 rounded-full border text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+              selectedContext === 'ALL'
+                ? 'bg-[#38BDF8]/15 border-[#38BDF8] text-[#38BDF8] font-semibold'
+                : 'bg-[#0D0D0D] border-[#262626] text-[#A3A3A3] hover:text-[#F5F5F5] hover:border-[#38BDF8]'
+            }`}
+          >
+            All ({openActions.length})
+          </button>
+          {ALL_CONTEXTS.map((ctx) => {
+            const count = openActions.filter((a) => a.context === ctx).length;
+            return (
+              <button
+                key={ctx}
+                type="button"
+                onClick={() => setSelectedContext(ctx)}
+                className={`min-h-[36px] px-3 py-1.5 rounded-full border text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  selectedContext === ctx
+                    ? 'bg-[#38BDF8]/15 border-[#38BDF8] text-[#38BDF8] font-semibold'
+                    : 'bg-[#0D0D0D] border-[#262626] text-[#A3A3A3] hover:text-[#F5F5F5] hover:border-[#38BDF8]'
+                }`}
+              >
+                {ctx}{' '}
+                <span className="font-mono tabular-nums opacity-80">{count}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Desktop Time & Energy horizontal strips + Mobile Criteria Sheet trigger */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="hidden md:flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-1">
+              <Clock className="w-3.5 h-3.5 text-[#A3A3A3] mr-0.5" aria-hidden="true" />
+              {TIME_OPTIONS.map((opt) => (
+                <button
+                  key={String(opt.value)}
+                  type="button"
+                  onClick={() => setMaxTime(opt.value)}
+                  className={`min-h-[32px] px-2.5 rounded-full border text-xs font-medium tabular-nums whitespace-nowrap ${
+                    maxTime === opt.value
+                      ? 'bg-[#38BDF8]/15 border-[#38BDF8] text-[#38BDF8]'
+                      : 'bg-[#0D0D0D] border-[#262626] text-[#A3A3A3] hover:text-[#F5F5F5]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+            <div className="flex items-center gap-1">
+              <Zap className="w-3.5 h-3.5 text-[#A3A3A3] mr-0.5" aria-hidden="true" />
+              {ENERGY_OPTIONS.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => setEnergy(opt.value)}
+                  className={`min-h-[32px] px-2.5 rounded-full border text-xs font-medium whitespace-nowrap ${
+                    energy === opt.value
+                      ? 'bg-[#38BDF8]/15 border-[#38BDF8] text-[#38BDF8]'
+                      : 'bg-[#0D0D0D] border-[#262626] text-[#A3A3A3] hover:text-[#F5F5F5]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setShowMobileFilterSheet(true)}
+            className="md:hidden min-h-[38px] px-3 rounded-full bg-[#0D0D0D] border border-[#262626] text-xs font-medium text-[#F5F5F5] inline-flex items-center gap-1.5"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5 text-[#38BDF8]" aria-hidden="true" />
+            <span>Time & Energy{hasFilters ? ' (Active)' : ''}</span>
+          </button>
+
+          {hasFilters && (
             <button
-              key={ctx}
               type="button"
-              onClick={() => setSelectedContext(ctx)}
-              className={`min-h-[38px] px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors whitespace-nowrap ${
-                selectedContext === ctx
-                  ? 'bg-[#38BDF8]/15 border-[#38BDF8] text-[#38BDF8] font-semibold'
-                  : 'bg-[#0D0D0D] border-[#262626] text-[#A3A3A3] hover:text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10'
-              }`}
+              onClick={resetFilters}
+              className="text-xs font-medium text-[#38BDF8] hover:underline"
             >
-              {ctx}{' '}
-              <span className="font-mono tabular-nums opacity-80">{count}</span>
+              Reset filters
             </button>
-          );
-        })}
+          )}
+        </div>
+
+        {/* Frequent @Errands Places Strip */}
+        {(selectedContext === '@Errands' || selectedContext === 'ALL') &&
+          frequentPlaces.length > 0 && (
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+              <span className="text-[11px] text-[#A3A3A3] shrink-0 flex items-center gap-1 mr-1">
+                <MapPin className="w-3 h-3" aria-hidden="true" />
+                Places:
+              </span>
+              <button
+                type="button"
+                onClick={() => setSelectedPlace('ALL')}
+                className={`min-h-[30px] px-2.5 rounded-full border text-[11px] font-medium whitespace-nowrap shrink-0 ${
+                  selectedPlace === 'ALL'
+                    ? 'bg-[#E5E5E5] border-[#E5E5E5] text-[#000000]'
+                    : 'bg-[#0D0D0D] border-[#262626] text-[#A3A3A3] hover:border-[#38BDF8]'
+                }`}
+              >
+                All Places
+              </button>
+              {frequentPlaces.map((place) => (
+                <button
+                  key={place}
+                  type="button"
+                  onClick={() => {
+                    setSelectedPlace((prev) => (prev === place ? 'ALL' : place));
+                    if (selectedPlace !== place) setSelectedContext('@Errands');
+                  }}
+                  className={`min-h-[30px] px-2.5 rounded-full border text-[11px] font-medium whitespace-nowrap shrink-0 ${
+                    selectedPlace === place
+                      ? 'bg-[#E5E5E5] border-[#E5E5E5] text-[#000000]'
+                      : 'bg-[#0D0D0D] border-[#262626] text-[#A3A3A3] hover:border-[#38BDF8]'
+                  }`}
+                >
+                  {place}
+                </button>
+              ))}
+            </div>
+          )}
       </div>
 
       {/* Add Next Action Form */}
@@ -304,8 +462,8 @@ export function NextActionsView({
               </label>
               <select
                 id="na-energy"
-                value={energy}
-                onChange={(e) => setEnergy(e.target.value as EnergyLevel)}
+                value={energyInput}
+                onChange={(e) => setEnergyInput(e.target.value as EnergyLevel)}
                 className="w-full min-h-[44px] px-2.5 py-2 rounded-xl bg-[#000000] border border-[#262626] text-xs text-[#F5F5F5]"
               >
                 <option value="low">Low</option>
@@ -369,10 +527,26 @@ export function NextActionsView({
             )}
 
             {context === '@Errands' && (
-              <div>
-                <label htmlFor="na-errand" className="block text-xs text-[#A3A3A3] mb-1">
-                  Store / location (optional)
+              <div className="space-y-1.5">
+                <label htmlFor="na-errand" className="block text-xs text-[#A3A3A3]">
+                  Store / location (1-tap frequent places or custom)
                 </label>
+                <div className="flex flex-wrap gap-1">
+                  {frequentPlaces.map((place) => (
+                    <button
+                      key={place}
+                      type="button"
+                      onClick={() => setErrandLocation(place)}
+                      className={`px-2.5 py-1 rounded-full border text-[11px] font-medium ${
+                        errandLocation === place
+                          ? 'bg-[#E5E5E5] border-[#E5E5E5] text-[#000000]'
+                          : 'bg-[#141414] border-[#262626] text-[#A3A3A3]'
+                      }`}
+                    >
+                      {place}
+                    </button>
+                  ))}
+                </div>
                 <input
                   id="na-errand"
                   type="text"
@@ -422,7 +596,7 @@ export function NextActionsView({
       {/* Context Groups */}
       <div className="space-y-6">
         {contextsToDisplay.map((ctx) => {
-          const items = openActions.filter((a) => a.context === ctx);
+          const items = filteredOpenActions.filter((a) => a.context === ctx);
           if (selectedContext === 'ALL' && items.length === 0) return null;
 
           return (
@@ -438,7 +612,7 @@ export function NextActionsView({
 
               {items.length === 0 ? (
                 <div className="px-4 py-5 rounded-2xl bg-[#0D0D0D] border border-[#262626] text-xs text-[#A3A3A3]">
-                  No open actions in {ctx}.
+                  No open actions in {ctx} matching your filters.
                 </div>
               ) : (
                 <div className="rounded-2xl bg-[#0D0D0D] border border-[#262626] divide-y divide-[#262626] overflow-hidden">
@@ -451,6 +625,7 @@ export function NextActionsView({
                           : undefined;
                         const completing = isCompleting(action.id);
                         const deleting = isDeleting(action.id);
+                        const telHref = buildTelHref(action.phoneNumber);
                         return (
                           <div
                             key={action.id}
@@ -492,12 +667,16 @@ export function NextActionsView({
                                   {action.title}
                                 </p>
                                 <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-1 text-xs text-[#A3A3A3]">
-                                  {action.phoneNumber && (
+                                  {telHref && (
                                     <>
-                                      <span className="inline-flex items-center gap-1 font-mono tabular-nums text-[#E5E5E5]">
+                                      <a
+                                        href={telHref}
+                                        data-action-hover="link"
+                                        className="inline-flex items-center gap-1 font-mono tabular-nums text-[#34D399] hover:underline"
+                                      >
                                         <Phone className="w-3 h-3" aria-hidden="true" />
-                                        {action.phoneNumber}
-                                      </span>
+                                        Call {action.phoneNumber}
+                                      </a>
                                       <span aria-hidden="true">·</span>
                                     </>
                                   )}
@@ -576,13 +755,40 @@ export function NextActionsView({
 
                     return Array.from(subGroups.entries()).map(([subLabel, subItems]) => (
                       <div key={subLabel} className="divide-y divide-[#262626]">
-                        <div className="px-4 py-2 bg-[#000000]/50 text-xs font-medium text-[#E5E5E5] flex items-center gap-1.5">
-                          {ctx === '@Errands' ? (
-                            <MapPin className="w-3.5 h-3.5" aria-hidden="true" />
-                          ) : (
-                            <Users className="w-3.5 h-3.5" aria-hidden="true" />
+                        <div className="px-4 py-2 bg-[#000000]/50 text-xs font-medium text-[#E5E5E5] flex items-center justify-between gap-2">
+                          <span className="flex items-center gap-1.5">
+                            {ctx === '@Errands' ? (
+                              <MapPin className="w-3.5 h-3.5" aria-hidden="true" />
+                            ) : (
+                              <Users className="w-3.5 h-3.5" aria-hidden="true" />
+                            )}
+                            <span>{subLabel}</span>
+                          </span>
+                          {ctx === '@Errands' && subLabel !== 'General Errands' && (
+                            <a
+                              href={buildGoogleMapsDirectionsUrl(subLabel)}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-[11px] font-medium text-[#38BDF8] hover:underline whitespace-nowrap"
+                            >
+                              <Navigation className="w-3 h-3" aria-hidden="true" />
+                              <span>Directions</span>
+                            </a>
                           )}
-                          <span>{subLabel}</span>
+                          {ctx === '@Agendas' && subLabel !== 'General Agendas' && (
+                            <a
+                              href={buildGmailComposeUrl({
+                                subject: `Agenda for ${subLabel}`,
+                                body: subItems.map((s) => `- ${s.title}`).join('\n'),
+                              })}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-[11px] font-medium text-[#38BDF8] hover:underline whitespace-nowrap"
+                            >
+                              <Mail className="w-3 h-3" aria-hidden="true" />
+                              <span>Email Agenda via Gmail</span>
+                            </a>
+                          )}
                         </div>
                         {subItems.map((action) => {
                           const project = action.projectId
@@ -645,6 +851,43 @@ export function NextActionsView({
                                         action.priority.slice(1)}{' '}
                                       priority
                                     </span>
+                                    {action.errandLocation && (
+                                      <>
+                                        <span aria-hidden="true">·</span>
+                                        <a
+                                          href={buildGoogleMapsDirectionsUrl(
+                                            action.errandLocation
+                                          )}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          data-action-hover="link"
+                                          className="inline-flex items-center gap-1 text-[#38BDF8] hover:underline"
+                                        >
+                                          <Navigation className="w-3 h-3" aria-hidden="true" />
+                                          <span>Open Maps</span>
+                                        </a>
+                                      </>
+                                    )}
+                                    {ctx === '@Agendas' && (
+                                      <>
+                                        <span aria-hidden="true">·</span>
+                                        <a
+                                          href={buildGmailComposeUrl({
+                                            subject: action.title,
+                                            body: action.agendaPerson
+                                              ? `Hi ${action.agendaPerson}, agenda item: ${action.title}`
+                                              : action.title,
+                                          })}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          data-action-hover="link"
+                                          className="inline-flex items-center gap-1 text-[#38BDF8] hover:underline"
+                                        >
+                                          <Mail className="w-3 h-3" aria-hidden="true" />
+                                          <span>Gmail</span>
+                                        </a>
+                                      </>
+                                    )}
                                     {project && (
                                       <>
                                         <span aria-hidden="true">·</span>
@@ -765,6 +1008,83 @@ export function NextActionsView({
             })}
           </div>
         </section>
+      )}
+
+      {/* Mobile Time & Energy Slide-up Bottom Sheet */}
+      {showMobileFilterSheet && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Filter next actions criteria"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-sm md:hidden"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowMobileFilterSheet(false);
+          }}
+        >
+          <div className="w-full bg-[#0D0D0D] border-t border-[#262626] rounded-t-3xl p-5 space-y-5">
+            <div className="flex justify-center">
+              <span className="w-10 h-1.5 rounded-full bg-[#262626]" />
+            </div>
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-semibold text-[#F5F5F5]">
+                Time & Energy
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowMobileFilterSheet(false)}
+                aria-label="Close criteria sheet"
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-[#A3A3A3]"
+              >
+                <X className="w-5 h-5" aria-hidden="true" />
+              </button>
+            </div>
+            <div className="space-y-2">
+              <p className="text-xs font-medium text-[#A3A3A3]">Max Time</p>
+              <div className="flex flex-wrap gap-2">
+                {TIME_OPTIONS.map((opt) => (
+                  <button
+                    key={String(opt.value)}
+                    type="button"
+                    onClick={() => setMaxTime(opt.value)}
+                    className={`min-h-[38px] px-3 rounded-full border text-xs font-medium tabular-nums ${
+                      maxTime === opt.value
+                        ? 'bg-[#38BDF8]/15 border-[#38BDF8] text-[#38BDF8]'
+                        : 'bg-[#141414] border-[#262626] text-[#A3A3A3]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="space-y-2">
+              <p className="text-xs font-medium text-[#A3A3A3]">Energy</p>
+              <div className="flex flex-wrap gap-2">
+                {ENERGY_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => setEnergy(opt.value)}
+                    className={`min-h-[38px] px-3 rounded-full border text-xs font-medium ${
+                      energy === opt.value
+                        ? 'bg-[#38BDF8]/15 border-[#38BDF8] text-[#38BDF8]'
+                        : 'bg-[#141414] border-[#262626] text-[#A3A3A3]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowMobileFilterSheet(false)}
+              className="w-full min-h-[44px] rounded-xl bg-[#E5E5E5] text-[#000000] text-sm font-semibold"
+            >
+              Show {filteredOpenActions.length} Actions
+            </button>
+          </div>
+        </div>
       )}
     </div>
   );

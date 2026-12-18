@@ -262,9 +262,69 @@ export function formatGoogleEventToCalendarEvent(
 }
 
 /**
- * Reconciles Google Calendar events within [windowStartISO, windowEndISO] against
- * local Hard Landscape events while preserving unlinked local items and items outside
- * the synced date window.
+ * Extracts a YYYY-MM-DD due date from a Google Tasks RFC3339 `due` field without
+ * timezone-shifting UTC midnight timestamps backward in negative UTC offsets.
+ */
+export function extractTaskDueDateISO(due?: string): string | null {
+  if (!due || !due.trim()) return null;
+  const trimmed = due.trim();
+  const prefixMatch = trimmed.match(/^(\d{4}-\d{2}-\d{2})/);
+  if (prefixMatch) {
+    return prefixMatch[1];
+  }
+  const dt = new Date(trimmed);
+  if (Number.isNaN(dt.getTime())) return null;
+  return getLocalTodayISO(dt);
+}
+
+export function isDateInSyncWindow(
+  dateISO: string | null | undefined,
+  windowStartISO: string,
+  windowEndISO: string
+): boolean {
+  if (!dateISO || !/^\d{4}-\d{2}-\d{2}$/.test(dateISO)) return false;
+  return dateISO >= windowStartISO && dateISO <= windowEndISO;
+}
+
+function isTaskInScheduleWindow(
+  task: GoogleTaskApiItem,
+  windowStartISO: string,
+  windowEndISO: string,
+  includeUndated: boolean
+): boolean {
+  const dueISO = extractTaskDueDateISO(task.due);
+  if (dueISO) {
+    return isDateInSyncWindow(dueISO, windowStartISO, windowEndISO);
+  }
+  return includeUndated;
+}
+
+export interface ScheduleSyncScopeOptions {
+  windowStartISO?: string;
+  windowEndISO?: string;
+  includeUndated?: boolean;
+}
+
+function resolveScheduleSyncOptions(options?: ScheduleSyncScopeOptions): {
+  windowStartISO: string;
+  windowEndISO: string;
+  includeUndated: boolean;
+} {
+  const todayISO = getLocalTodayISO();
+  const windowStartISO = options?.windowStartISO || todayISO;
+  const windowEndISO =
+    options?.windowEndISO || addDaysToISO(windowStartISO, 1);
+  return {
+    windowStartISO,
+    windowEndISO,
+    includeUndated: options?.includeUndated ?? false,
+  };
+}
+
+/**
+ * Reconciles Google Calendar events strictly within [windowStartISO, windowEndISO] against
+ * local Hard Landscape events. Removes stale remote-sourced Google Calendar items outside
+ * the synced date window while keeping manually created local items intact.
  */
 export function mergeGoogleCalendarEvents(
   localCalendar: CalendarEvent[],
@@ -281,14 +341,21 @@ export function mergeGoogleCalendarEvents(
   const remoteMap = new Map<string, Omit<CalendarEvent, 'id'>>();
   for (const raw of remoteEvents) {
     const formatted = formatGoogleEventToCalendarEvent(raw, calendarId);
-    if (formatted && formatted.googleEventId) {
+    if (
+      formatted &&
+      formatted.googleEventId &&
+      isDateInSyncWindow(formatted.dateISO, windowStartISO, windowEndISO)
+    ) {
       remoteMap.set(formatted.googleEventId, formatted);
     }
   }
 
   const existingByGoogleId = new Map<string, CalendarEvent>();
   for (const ev of localCalendar) {
-    if (ev.googleEventId && (!ev.googleCalendarId || ev.googleCalendarId === calendarId)) {
+    if (
+      ev.googleEventId &&
+      (!ev.googleCalendarId || ev.googleCalendarId === calendarId)
+    ) {
       existingByGoogleId.set(ev.googleEventId, ev);
     }
   }
@@ -299,8 +366,14 @@ export function mergeGoogleCalendarEvents(
 
   for (const ev of localCalendar) {
     const inSyncedCalendar =
-      ev.googleEventId && (!ev.googleCalendarId || ev.googleCalendarId === calendarId);
-    const inWindow = ev.dateISO >= windowStartISO && ev.dateISO <= windowEndISO;
+      ev.googleEventId &&
+      (!ev.googleCalendarId || ev.googleCalendarId === calendarId);
+    const inWindow = isDateInSyncWindow(
+      ev.dateISO,
+      windowStartISO,
+      windowEndISO
+    );
+    const isRemoteSourced = ev.source === 'google-calendar';
 
     if (!inSyncedCalendar) {
       nextCalendar.push(ev);
@@ -324,8 +397,13 @@ export function mergeGoogleCalendarEvents(
       updatedCount += 1;
       remoteMap.delete(ev.googleEventId!);
     } else if (!inWindow) {
-      // Outside fetched window: keep safely intact
-      nextCalendar.push(ev);
+      if (isRemoteSourced) {
+        // Purge previously synced remote-sourced Google Calendar items outside window
+        removedCount += 1;
+      } else {
+        // Keep manually created local ClearMind items outside window untouched
+        nextCalendar.push(ev);
+      }
     } else {
       removedCount += 1;
     }
@@ -353,22 +431,105 @@ export function mergeGoogleCalendarEvents(
 
 /**
  * Imports open tasks from a chosen Google Tasks capture list (e.g. "My Tasks") into
- * ClearMind Inbox without duplicating tasks already in Inbox, Next Actions, or
- * previously imported history.
+ * ClearMind Inbox when scheduled within [windowStartISO, windowEndISO] (Today & Tomorrow
+ * by default), skips undated tasks unless opted-in, and cleans up stale unedited imports
+ * that fall outside the window.
  */
 export function reconcileInboxWithGoogleTasks(
   localInbox: InboxItem[],
   localNextActions: NextAction[],
   remoteTasks: GoogleTaskApiItem[],
   sourceTaskListId: string,
-  previouslyImportedTaskIds: string[]
+  previouslyImportedTaskIds: string[],
+  options?: ScheduleSyncScopeOptions
 ): {
   nextInbox: InboxItem[];
   newItems: InboxItem[];
   newlyImportedTaskIds: string[];
+  removedInboxIds: string[];
+  nextPreviouslyImportedTaskIds: string[];
 } {
-  const seenIds = new Set<string>(previouslyImportedTaskIds);
+  const { windowStartISO, windowEndISO, includeUndated } =
+    resolveScheduleSyncOptions(options);
+
+  const remoteById = new Map<string, GoogleTaskApiItem>();
+  for (const task of remoteTasks) {
+    if (!task.deleted) {
+      remoteById.set(task.id, task);
+    }
+  }
+
+  const removedInboxIds: string[] = [];
+  const purgedGoogleTaskIds = new Set<string>();
+  const retainedInbox: InboxItem[] = [];
+
   for (const item of localInbox) {
+    const isFromSourceList =
+      item.source === 'google-tasks' &&
+      Boolean(item.googleTaskId) &&
+      (!item.googleTaskListId || item.googleTaskListId === sourceTaskListId);
+
+    if (!isFromSourceList || !item.googleTaskId) {
+      retainedInbox.push(item);
+      continue;
+    }
+
+    const remote = remoteById.get(item.googleTaskId);
+    if (remote) {
+      if (
+        isTaskInScheduleWindow(
+          remote,
+          windowStartISO,
+          windowEndISO,
+          includeUndated
+        )
+      ) {
+        retainedInbox.push(item);
+        continue;
+      }
+
+      const remoteDueISO = extractTaskDueDateISO(remote.due);
+      const expectedDueLabel = remoteDueISO ? `Due ${remoteDueISO}` : '';
+      const expectedNotes =
+        [remote.notes?.trim(), expectedDueLabel].filter(Boolean).join(' · ') ||
+        undefined;
+      const titleUnedited = item.text.trim() === (remote.title?.trim() || '');
+      const notesUnedited =
+        !item.notes ||
+        item.notes === expectedNotes ||
+        /^Due \d{4}-\d{2}-\d{2}$/.test(item.notes.trim());
+
+      if (titleUnedited && notesUnedited && !item.voiceNote) {
+        removedInboxIds.push(item.id);
+        purgedGoogleTaskIds.add(item.googleTaskId);
+        continue;
+      }
+
+      retainedInbox.push(item);
+      continue;
+    }
+
+    // Remote task not present (e.g., old import whose due date in notes is out of window)
+    const dueMatch = item.notes?.match(/(?:^| · )Due (\d{4}-\d{2}-\d{2})$/);
+    if (
+      dueMatch &&
+      !isDateInSyncWindow(dueMatch[1], windowStartISO, windowEndISO) &&
+      !item.voiceNote
+    ) {
+      removedInboxIds.push(item.id);
+      purgedGoogleTaskIds.add(item.googleTaskId);
+      continue;
+    }
+
+    retainedInbox.push(item);
+  }
+
+  const nextPreviouslyImportedTaskIds = previouslyImportedTaskIds.filter(
+    (id) => !purgedGoogleTaskIds.has(id)
+  );
+
+  const seenIds = new Set<string>(nextPreviouslyImportedTaskIds);
+  for (const item of retainedInbox) {
     if (item.googleTaskId) seenIds.add(item.googleTaskId);
   }
   for (const action of localNextActions) {
@@ -384,11 +545,22 @@ export function reconcileInboxWithGoogleTasks(
     const title = task.title?.trim();
     if (!title) continue;
     if (seenIds.has(task.id)) continue;
+    if (
+      !isTaskInScheduleWindow(
+        task,
+        windowStartISO,
+        windowEndISO,
+        includeUndated
+      )
+    ) {
+      continue;
+    }
 
     seenIds.add(task.id);
     newlyImportedTaskIds.push(task.id);
 
-    const dueLabel = task.due ? `Due ${task.due.slice(0, 10)}` : '';
+    const dueISO = extractTaskDueDateISO(task.due);
+    const dueLabel = dueISO ? `Due ${dueISO}` : '';
     const notesParts = [task.notes?.trim(), dueLabel].filter(Boolean);
 
     newItems.push({
@@ -402,10 +574,17 @@ export function reconcileInboxWithGoogleTasks(
     });
   }
 
+  const nextInbox =
+    newItems.length > 0 ? [...newItems, ...retainedInbox] : retainedInbox;
+
   return {
-    nextInbox: newItems.length > 0 ? [...newItems, ...localInbox] : localInbox,
+    nextInbox,
     newItems,
     newlyImportedTaskIds,
+    removedInboxIds,
+    nextPreviouslyImportedTaskIds: Array.from(
+      new Set([...nextPreviouslyImportedTaskIds, ...newlyImportedTaskIds])
+    ),
   };
 }
 
@@ -496,18 +675,24 @@ export interface NextActionsSyncPlan {
     googleUpdatedAtISO?: string;
   }>;
   toAddLocal: NextAction[];
+  toRemoveLocalActionIds: string[];
 }
 
 /**
  * Computes a deterministic two-way sync plan between ClearMind's Next Actions and
- * the dedicated "ClearMind Next Actions" Google Task list.
+ * the dedicated "ClearMind Next Actions" Google Task list, restricting remote-sourced
+ * task imports to [windowStartISO, windowEndISO] (Today & Tomorrow by default).
  */
 export function planNextActionsSync(
   localActions: NextAction[],
   remoteTasks: GoogleTaskApiItem[],
   targetListId: string,
-  projects: Project[]
+  projects: Project[],
+  options?: ScheduleSyncScopeOptions
 ): NextActionsSyncPlan {
+  const { windowStartISO, windowEndISO, includeUndated } =
+    resolveScheduleSyncOptions(options);
+
   const projectMap = new Map<string, string>();
   for (const p of projects) {
     projectMap.set(p.id, p.title);
@@ -523,6 +708,7 @@ export function planNextActionsSync(
   const toCreateRemote: NextActionsSyncPlan['toCreateRemote'] = [];
   const toPatchRemote: NextActionsSyncPlan['toPatchRemote'] = [];
   const localStatusUpdates: NextActionsSyncPlan['localStatusUpdates'] = [];
+  const toRemoveLocalActionIds: string[] = [];
   const linkedRemoteIds = new Set<string>();
 
   for (const action of localActions) {
@@ -530,6 +716,27 @@ export function planNextActionsSync(
       linkedRemoteIds.add(action.googleTaskId);
       const remote = remoteById.get(action.googleTaskId);
       if (!remote) continue;
+
+      const isOriginatedRemote =
+        !remote.notes?.includes(CLEARMIND_FOOTER_PREFIX) &&
+        !action.projectId &&
+        !action.completed &&
+        !action.voiceNote &&
+        (!action.googleTaskListId || action.googleTaskListId === targetListId) &&
+        action.title.trim() === (remote.title?.trim() || '');
+
+      if (
+        isOriginatedRemote &&
+        !isTaskInScheduleWindow(
+          remote,
+          windowStartISO,
+          windowEndISO,
+          includeUndated
+        )
+      ) {
+        toRemoveLocalActionIds.push(action.id);
+        continue;
+      }
 
       const remoteCompleted = remote.status === 'completed';
       if (remoteCompleted !== action.completed) {
@@ -578,6 +785,16 @@ export function planNextActionsSync(
     if (task.deleted || task.hidden) continue;
     if (task.status === 'completed') continue;
     if (linkedRemoteIds.has(task.id)) continue;
+    if (
+      !isTaskInScheduleWindow(
+        task,
+        windowStartISO,
+        windowEndISO,
+        includeUndated
+      )
+    ) {
+      continue;
+    }
 
     const title = task.title?.trim();
     if (!title) continue;
@@ -608,5 +825,6 @@ export function planNextActionsSync(
     toPatchRemote,
     localStatusUpdates,
     toAddLocal,
+    toRemoveLocalActionIds,
   };
 }

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  Bell,
   Calendar,
   CheckSquare,
   Cloud,
@@ -7,7 +8,9 @@ import {
   ExternalLink,
   Lock,
   LogOut,
+  MapPin,
   Mic,
+  Plus,
   RefreshCw,
   RotateCcw,
   ShieldCheck,
@@ -16,12 +19,18 @@ import {
   Trash2,
   Unplug,
   Upload,
+  X,
 } from 'lucide-react';
 import type { useGoogleIntegrations } from '../../hooks/useGoogleIntegrations';
 import type { GtdStore } from '../../types/gtd';
 import type { SyncStatusBadge } from '../../utils/firestoreSync';
 import { getGoogleApiConsoleUrls } from '../../utils/googleApi';
+import { DEFAULT_FREQUENT_PLACES } from '../../utils/googleLinks';
 import { exportGtdData, parseAndValidateImport } from '../../utils/gtdLogic';
+import {
+  DEFAULT_REMINDER_SCHEDULE,
+  type HookReminderSchedule,
+} from '../../utils/hookEngine';
 import { validatePassphrase } from '../../utils/privacyLock';
 import {
   collectReferencedVoiceNoteIds,
@@ -58,6 +67,10 @@ interface SettingsPanelProps {
   google: ReturnType<typeof useGoogleIntegrations>;
   isGuest?: boolean;
   onSignInFromGuest?: () => void;
+  frequentPlaces?: string[];
+  onSaveFrequentPlaces?: (places: string[]) => void;
+  reminderSchedule?: HookReminderSchedule;
+  onSaveReminderSchedule?: (next: HookReminderSchedule) => void;
 }
 
 export function SettingsPanel({
@@ -78,8 +91,14 @@ export function SettingsPanel({
   google,
   isGuest = false,
   onSignInFromGuest,
+  frequentPlaces = DEFAULT_FREQUENT_PLACES,
+  onSaveFrequentPlaces,
+  reminderSchedule = DEFAULT_REMINDER_SCHEDULE,
+  onSaveReminderSchedule,
 }: SettingsPanelProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [newPlaceInput, setNewPlaceInput] = useState('');
+  const [notifFeedback, setNotifFeedback] = useState('');
   const [statusMsg, setStatusMsg] = useState<{
     type: 'success' | 'error';
     text: string;
@@ -394,7 +413,7 @@ export function SettingsPanel({
                   Google Calendar ↔ Hard Landscape
                 </span>
                 <span className="block text-[11px] text-[#A3A3A3] mt-0.5">
-                  Two-way sync for Today&apos;s appointments, day actions, and optional Tickler reminders.
+                  Two-way sync for Today &amp; Tomorrow&apos;s appointments, day actions, and optional Tickler reminders.
                 </span>
               </div>
             </label>
@@ -444,6 +463,7 @@ export function SettingsPanel({
                   disabled={!google.config.calendarEnabled}
                   className="w-full min-h-[38px] px-2.5 py-1.5 rounded-lg bg-[#0D0D0D] border border-[#262626] text-xs text-[#F5F5F5] disabled:opacity-50"
                 >
+                  <option value={1}>Today &amp; Tomorrow only (Default)</option>
                   <option value={7}>Today + 7 days</option>
                   <option value={14}>Today + 14 days</option>
                   <option value={30}>Today + 30 days</option>
@@ -469,7 +489,9 @@ export function SettingsPanel({
                   <span>Google Tasks → ClearMind Inbox</span>
                 </span>
                 <span className="block text-[11px] text-[#A3A3A3] mt-0.5">
-                  Pull quick tasks captured in Gmail, Android, or Assistant straight into Inbox.
+                  {google.config.calendarLookaheadDays <= 1
+                    ? 'Only Today & Tomorrow dated Google Tasks are synced by default.'
+                    : `Syncing Google Tasks due within Today + ${google.config.calendarLookaheadDays} days.`}
                 </span>
               </div>
             </label>
@@ -503,20 +525,40 @@ export function SettingsPanel({
               </select>
             </div>
 
-            <label className="flex items-center gap-2 text-[11px] text-[#A3A3A3] cursor-pointer">
-              <input
-                type="checkbox"
-                checked={google.config.archiveImportedInboxTasks}
-                onChange={(e) =>
-                  google.updateConfig({
-                    archiveImportedInboxTasks: e.target.checked,
-                  })
-                }
-                disabled={!google.config.tasksInboxEnabled}
-                className="rounded border-[#262626] bg-[#0D0D0D] accent-[#38BDF8]"
-              />
-              <span>Mark captured tasks completed in source list</span>
-            </label>
+            <div className="space-y-2">
+              <label className="flex items-center gap-2 text-[11px] text-[#A3A3A3] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={google.config.includeUndatedGoogleTasks}
+                  onChange={(e) =>
+                    google.updateConfig({
+                      includeUndatedGoogleTasks: e.target.checked,
+                    })
+                  }
+                  disabled={
+                    !google.config.tasksInboxEnabled &&
+                    !google.config.tasksNextActionsEnabled
+                  }
+                  className="rounded border-[#262626] bg-[#0D0D0D] accent-[#38BDF8]"
+                />
+                <span>Also capture undated Google Tasks to Inbox</span>
+              </label>
+
+              <label className="flex items-center gap-2 text-[11px] text-[#A3A3A3] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={google.config.archiveImportedInboxTasks}
+                  onChange={(e) =>
+                    google.updateConfig({
+                      archiveImportedInboxTasks: e.target.checked,
+                    })
+                  }
+                  disabled={!google.config.tasksInboxEnabled}
+                  className="rounded border-[#262626] bg-[#0D0D0D] accent-[#38BDF8]"
+                />
+                <span>Mark captured tasks completed in source list</span>
+              </label>
+            </div>
 
             <div className="pt-2 border-t border-[#262626]">
               <label className="flex items-start gap-2.5 cursor-pointer">
@@ -919,6 +961,229 @@ export function SettingsPanel({
           </p>
         )}
       </section>
+
+      {/* Frequent @Errands Places */}
+      {onSaveFrequentPlaces && (
+        <section className="p-5 rounded-2xl bg-[#0D0D0D] border border-[#262626] space-y-3">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-semibold text-[#F5F5F5] flex items-center gap-2">
+                <MapPin className="w-4 h-4 text-[#FBBF24]" aria-hidden="true" />
+                <span>Frequent @Errands Places (Google Maps)</span>
+              </h3>
+              <p className="text-xs text-[#A3A3A3] mt-0.5">
+                Quick 1-tap place chips shown in Quick Capture, Clarify, and @Errands filters.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onSaveFrequentPlaces(DEFAULT_FREQUENT_PLACES)}
+              className="min-h-[36px] px-3 py-1 rounded-xl bg-[#181818] border border-[#262626] text-xs font-medium text-[#A3A3A3] hover:text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 transition-colors whitespace-nowrap shrink-0"
+            >
+              Reset Defaults
+            </button>
+          </div>
+
+          <div className="flex flex-wrap gap-1.5">
+            {frequentPlaces.map((place) => (
+              <span
+                key={place}
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-[#000000] border border-[#262626] text-xs text-[#F5F5F5]"
+              >
+                <MapPin className="w-3 h-3 text-[#FBBF24]" aria-hidden="true" />
+                <span>{place}</span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onSaveFrequentPlaces(
+                      frequentPlaces.filter((p) => p !== place)
+                    )
+                  }
+                  aria-label={`Remove frequent place ${place}`}
+                  className="text-[#A3A3A3] hover:text-[#FB7185]"
+                >
+                  <X className="w-3 h-3" aria-hidden="true" />
+                </button>
+              </span>
+            ))}
+          </div>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const clean = newPlaceInput.trim();
+              if (!clean) return;
+              if (!frequentPlaces.some((p) => p.toLowerCase() === clean.toLowerCase())) {
+                onSaveFrequentPlaces([...frequentPlaces, clean]);
+              }
+              setNewPlaceInput('');
+            }}
+            className="flex gap-2"
+          >
+            <input
+              type="text"
+              value={newPlaceInput}
+              onChange={(e) => setNewPlaceInput(e.target.value)}
+              placeholder="Add place (e.g., Post Office, Gym, Hardware Store)..."
+              aria-label="New frequent place"
+              className="flex-1 min-h-[40px] px-3 py-1.5 rounded-xl bg-[#000000] border border-[#262626] text-xs text-[#F5F5F5] placeholder-[#A3A3A3]/60"
+            />
+            <button
+              type="submit"
+              className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-[#181818] border border-[#262626] text-xs font-medium text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 transition-colors inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+            >
+              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Add Place</span>
+            </button>
+          </form>
+        </section>
+      )}
+
+      {/* Ethical Daily Rhythm & Opt-in Reminders */}
+      {onSaveReminderSchedule && (
+        <section className="p-5 rounded-2xl bg-[#0D0D0D] border border-[#262626] space-y-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-semibold text-[#F5F5F5] flex items-center gap-2">
+                <Bell className="w-4 h-4 text-[#38BDF8]" aria-hidden="true" />
+                <span>Calm Daily &amp; Weekly Rhythm (Opt-in Triggers)</span>
+              </h3>
+              <p className="text-xs text-[#A3A3A3] mt-0.5">
+                You stay in control — gentle nudges with zero guilt or streak penalties.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={async () => {
+                if (reminderSchedule.enabled) {
+                  onSaveReminderSchedule({
+                    ...reminderSchedule,
+                    enabled: false,
+                  });
+                  setNotifFeedback('Daily rhythm nudges paused.');
+                  return;
+                }
+                if (typeof window !== 'undefined' && 'Notification' in window) {
+                  const permission = await window.Notification.requestPermission();
+                  setNotifFeedback(
+                    permission === 'granted'
+                      ? 'Opt-in schedule & notifications active.'
+                      : 'Opt-in schedule active inside ClearMind.'
+                  );
+                } else {
+                  setNotifFeedback('Opt-in schedule active inside ClearMind.');
+                }
+                onSaveReminderSchedule({
+                  ...reminderSchedule,
+                  enabled: true,
+                });
+              }}
+              className={`min-h-[38px] px-3 py-1.5 rounded-xl border text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                reminderSchedule.enabled
+                  ? 'bg-[#38BDF8]/15 border-[#38BDF8] text-[#38BDF8]'
+                  : 'bg-[#181818] border-[#262626] text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10'
+              }`}
+            >
+              {reminderSchedule.enabled
+                ? 'Schedule Enabled'
+                : 'Enable Rhythm Nudges'}
+            </button>
+          </div>
+
+          {notifFeedback && (
+            <p className="text-xs text-[#38BDF8]" role="status">
+              {notifFeedback}
+            </p>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="p-3.5 rounded-xl bg-[#000000] border border-[#262626] space-y-2">
+              <label
+                htmlFor="hook-morning-time"
+                className="block text-xs font-medium text-[#F5F5F5]"
+              >
+                Morning Today Glance
+              </label>
+              <input
+                id="hook-morning-time"
+                type="time"
+                value={reminderSchedule.morningTime}
+                disabled={!reminderSchedule.enabled}
+                onChange={(e) =>
+                  onSaveReminderSchedule({
+                    ...reminderSchedule,
+                    morningTime: e.target.value,
+                  })
+                }
+                className="w-full min-h-[36px] px-2.5 py-1 rounded-lg bg-[#0D0D0D] border border-[#262626] text-xs text-[#F5F5F5] disabled:opacity-50"
+              />
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-[#000000] border border-[#262626] space-y-2">
+              <label
+                htmlFor="hook-evening-time"
+                className="block text-xs font-medium text-[#F5F5F5]"
+              >
+                Evening Inbox Sweep
+              </label>
+              <input
+                id="hook-evening-time"
+                type="time"
+                value={reminderSchedule.eveningSweepTime}
+                disabled={!reminderSchedule.enabled}
+                onChange={(e) =>
+                  onSaveReminderSchedule({
+                    ...reminderSchedule,
+                    eveningSweepTime: e.target.value,
+                  })
+                }
+                className="w-full min-h-[36px] px-2.5 py-1 rounded-lg bg-[#0D0D0D] border border-[#262626] text-xs text-[#F5F5F5] disabled:opacity-50"
+              />
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-[#000000] border border-[#262626] space-y-2">
+              <label
+                htmlFor="hook-review-day"
+                className="block text-xs font-medium text-[#F5F5F5]"
+              >
+                Weekly Review Day
+              </label>
+              <div className="flex gap-1.5">
+                <select
+                  id="hook-review-day"
+                  value={reminderSchedule.weeklyReviewDay}
+                  disabled={!reminderSchedule.enabled}
+                  onChange={(e) =>
+                    onSaveReminderSchedule({
+                      ...reminderSchedule,
+                      weeklyReviewDay: Number(e.target.value),
+                    })
+                  }
+                  className="flex-1 min-h-[36px] px-2 py-1 rounded-lg bg-[#0D0D0D] border border-[#262626] text-xs text-[#F5F5F5] disabled:opacity-50"
+                >
+                  <option value={5}>Friday</option>
+                  <option value={6}>Saturday</option>
+                  <option value={0}>Sunday</option>
+                  <option value={1}>Monday</option>
+                </select>
+                <input
+                  type="time"
+                  value={reminderSchedule.weeklyReviewTime}
+                  disabled={!reminderSchedule.enabled}
+                  onChange={(e) =>
+                    onSaveReminderSchedule({
+                      ...reminderSchedule,
+                      weeklyReviewTime: e.target.value,
+                    })
+                  }
+                  aria-label="Weekly Review time"
+                  className="w-24 min-h-[36px] px-2 py-1 rounded-lg bg-[#0D0D0D] border border-[#262626] text-xs text-[#F5F5F5] disabled:opacity-50"
+                />
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
 
       {/* Reset / Start Fresh */}
       <section className="p-5 rounded-2xl bg-[#0D0D0D] border border-[#262626] space-y-4">

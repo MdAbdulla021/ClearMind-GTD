@@ -215,6 +215,16 @@ export function useGoogleIntegrations(params: {
         let fetchedLists: GoogleTaskListSummary[] | undefined;
         let nextConfigPatch: Partial<GoogleIntegrationConfig> = {};
 
+        const todayISO = getLocalTodayISO();
+        const lookaheadDays = Math.max(1, cfg.calendarLookaheadDays || 1);
+        const windowStartISO = todayISO;
+        const windowEndISO = addDaysToISO(todayISO, lookaheadDays);
+        const tasksScope = {
+          windowStartISO,
+          windowEndISO,
+          includeUndated: Boolean(cfg.includeUndatedGoogleTasks),
+        };
+
         // 1) Fetch Google Calendar & Task list metadata cleanly
         if (scope === 'all' || scope === 'calendar') {
           if (cfg.calendarEnabled) {
@@ -232,12 +242,6 @@ export function useGoogleIntegrations(params: {
               // primary calendar event sync still works with minimal calendar.events scope.
             }
 
-            const todayISO = getLocalTodayISO();
-            const windowStartISO = addDaysToISO(todayISO, -1);
-            const windowEndISO = addDaysToISO(
-              todayISO,
-              Math.max(1, cfg.calendarLookaheadDays || 14)
-            );
             const { timeMinISO, timeMaxISO } = formatLocalWindowBounds(
               windowStartISO,
               windowEndISO
@@ -297,24 +301,29 @@ export function useGoogleIntegrations(params: {
             const importRes = gtdRef.current.importGoogleTasksToInbox(
               inboxSourceTasks,
               cfg.sourceTaskListId,
-              cfg.importedTaskIds
+              cfg.importedTaskIds,
+              tasksScope
             );
 
-            if (importRes.newlyImportedTaskIds.length > 0) {
-              const mergedIds = Array.from(
-                new Set([...cfg.importedTaskIds, ...importRes.newlyImportedTaskIds])
-              ).slice(-500);
-              nextConfigPatch.importedTaskIds = mergedIds;
+            if (
+              importRes.newlyImportedTaskIds.length > 0 ||
+              importRes.removedInboxIds.length > 0
+            ) {
+              nextConfigPatch.importedTaskIds =
+                importRes.nextPreviouslyImportedTaskIds.slice(-500);
+            }
 
-              if (cfg.archiveImportedInboxTasks) {
-                await Promise.allSettled(
-                  importRes.newlyImportedTaskIds.map((taskId) =>
-                    patchGoogleTask(accessToken, cfg.sourceTaskListId, taskId, {
-                      status: 'completed',
-                    })
-                  )
-                );
-              }
+            if (
+              importRes.newlyImportedTaskIds.length > 0 &&
+              cfg.archiveImportedInboxTasks
+            ) {
+              await Promise.allSettled(
+                importRes.newlyImportedTaskIds.map((taskId) =>
+                  patchGoogleTask(accessToken, cfg.sourceTaskListId, taskId, {
+                    status: 'completed',
+                  })
+                )
+              );
             }
 
             summaryParts.push(
@@ -337,7 +346,8 @@ export function useGoogleIntegrations(params: {
               gtdRef.current.store.nextActions,
               remoteActionTasks,
               activeNextActionsListId,
-              gtdRef.current.store.projects
+              gtdRef.current.store.projects,
+              tasksScope
             );
 
             const createdRemoteMap = new Map<
@@ -386,7 +396,8 @@ export function useGoogleIntegrations(params: {
               createdRemoteMap.size +
               patchedRemoteMap.size +
               plan.localStatusUpdates.length +
-              plan.toAddLocal.length;
+              plan.toAddLocal.length +
+              plan.toRemoveLocalActionIds.length;
             summaryParts.push(
               actionChanges > 0
                 ? `${actionChanges} Next Action change${
@@ -662,6 +673,67 @@ export function useGoogleIntegrations(params: {
     [getValidToken]
   );
 
+  const blockWeeklyReviewOnCalendar = useCallback(
+    async (
+      durationMin = 30,
+      dayOffsetDays = 7
+    ): Promise<{
+      ok: boolean;
+      targetDateISO: string;
+      syncedToGoogle: boolean;
+      htmlLink?: string;
+    }> => {
+      const targetDateISO = addDaysToISO(getLocalTodayISO(), dayOffsetDays);
+      const startTotalMin = 16 * 60;
+      const endTotalMin = startTotalMin + Math.max(15, durationMin);
+      const endH = String(Math.floor(endTotalMin / 60)).padStart(2, '0');
+      const endM = String(endTotalMin % 60).padStart(2, '0');
+      const timeLabel = `16:00-${endH}:${endM}`;
+      const notes =
+        'ClearMind GTD Weekly Review — Get Clear, Get Current, Get Creative.';
+
+      const localEvent = gtdRef.current.addCalendarEvent({
+        title: 'ClearMind GTD Weekly Review',
+        dateISO: targetDateISO,
+        timeLabel,
+        kind: 'appointment',
+        notes,
+      });
+
+      const token = getValidToken();
+      const cfg = configRef.current;
+      if (!token || !cfg.calendarEnabled) {
+        return { ok: true, targetDateISO, syncedToGoogle: false };
+      }
+
+      try {
+        const calId = cfg.calendarId || 'primary';
+        const payload = buildGoogleCalendarPayload({
+          title: 'ClearMind GTD Weekly Review',
+          dateISO: targetDateISO,
+          timeLabel,
+          kind: 'appointment',
+          notes,
+        });
+        const created = await createGoogleCalendarEvent(token, calId, payload);
+        gtdRef.current.linkCalendarEventGoogle(localEvent.id, created.id, calId, {
+          htmlLink: created.htmlLink,
+          hangoutLink: created.hangoutLink,
+        });
+        return {
+          ok: true,
+          targetDateISO,
+          syncedToGoogle: true,
+          htmlLink: created.htmlLink,
+        };
+      } catch (err) {
+        handleIntegrationError(err);
+        return { ok: true, targetDateISO, syncedToGoogle: false };
+      }
+    },
+    [getValidToken, handleIntegrationError]
+  );
+
   return {
     config,
     updateConfig,
@@ -686,5 +758,6 @@ export function useGoogleIntegrations(params: {
     syncNextActionCompletion,
     removeRemoteNextAction,
     completeSourceInboxTaskIfConfigured,
+    blockWeeklyReviewOnCalendar,
   };
 }

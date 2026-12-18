@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
-import { Plus, Search, Trash2 } from 'lucide-react';
+import { ExternalLink, Link2, Plus, Search, Trash2, X } from 'lucide-react';
 import type { RecordedVoiceClip } from '../../hooks/useVoiceCapture';
-import type { ReferenceNote, VoiceNoteMeta } from '../../types/gtd';
+import type { DriveLinkRef, ReferenceNote, VoiceNoteMeta } from '../../types/gtd';
+import { parseGoogleDriveLink } from '../../utils/googleLinks';
 import { useActionFeedback } from '../../hooks/useActionFeedback';
 import { appendDictatedText, buildDefaultVoiceNoteTitle } from '../../utils/voiceLogic';
 import { saveVoiceBlob } from '../../utils/voiceStorage';
@@ -14,11 +15,17 @@ interface ReferencePanelProps {
     title: string,
     tag: string,
     content: string,
-    voiceNotes?: VoiceNoteMeta[]
+    voiceNotes?: VoiceNoteMeta[],
+    driveLinks?: DriveLinkRef[]
   ) => void;
   onUpdate: (
     id: string,
-    patch: { title?: string; tag?: string; content?: string }
+    patch: {
+      title?: string;
+      tag?: string;
+      content?: string;
+      driveLinks?: DriveLinkRef[];
+    }
   ) => void;
   onAddVoiceNote: (noteId: string, voiceNote: VoiceNoteMeta) => void;
   onDeleteVoiceNote: (noteId: string, voiceNoteId: string) => void;
@@ -41,6 +48,9 @@ export function ReferencePanel({
   const [tag, setTag] = useState('General');
   const [content, setContent] = useState('');
   const [pendingClip, setPendingClip] = useState<RecordedVoiceClip | null>(null);
+  const [pendingDriveLinks, setPendingDriveLinks] = useState<DriveLinkRef[]>([]);
+  const [addDriveUrl, setAddDriveUrl] = useState('');
+  const [cardDriveUrlMap, setCardDriveUrlMap] = useState<Record<string, string>>({});
   const [error, setError] = useState('');
   const { isDeleting, triggerDelete } = useActionFeedback();
 
@@ -89,12 +99,27 @@ export function ReferencePanel({
       (voiceNotes?.[0]
         ? buildDefaultVoiceNoteTitle(voiceNotes[0].durationSec)
         : '');
-    onAdd(title, tag, finalContent, voiceNotes);
+    onAdd(title, tag, finalContent, voiceNotes, pendingDriveLinks);
     setTitle('');
     setContent('');
     setPendingClip(null);
+    setPendingDriveLinks([]);
+    setAddDriveUrl('');
     setError('');
     setShowAdd(false);
+  };
+
+  const handleAttachToNewNote = () => {
+    const parsed = parseGoogleDriveLink(addDriveUrl);
+    if (!parsed) {
+      setError('Enter a valid Google Drive, Docs, Sheets, or reference URL.');
+      return;
+    }
+    setPendingDriveLinks((prev) =>
+      prev.some((d) => d.url === parsed.url) ? prev : [...prev, parsed]
+    );
+    setAddDriveUrl('');
+    setError('');
   };
 
   return (
@@ -233,7 +258,49 @@ export function ReferencePanel({
                 className="w-full px-3.5 py-2.5 rounded-xl bg-[#000000] border border-[#262626] text-sm text-[#F5F5F5]"
               />
             </div>
-            <div className="sm:col-span-3">
+            <div className="sm:col-span-3 space-y-2">
+              {pendingDriveLinks.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {pendingDriveLinks.map((link) => (
+                    <span
+                      key={link.id}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#000000] border border-[#262626] text-xs text-[#38BDF8]"
+                    >
+                      <Link2 className="w-3 h-3" aria-hidden="true" />
+                      <span className="max-w-[180px] truncate">{link.title}</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPendingDriveLinks((prev) =>
+                            prev.filter((d) => d.id !== link.id)
+                          )
+                        }
+                        aria-label={`Remove ${link.title}`}
+                        className="text-[#A3A3A3] hover:text-[#FB7185]"
+                      >
+                        <X className="w-3 h-3" aria-hidden="true" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+              <div className="flex gap-2">
+                <input
+                  type="url"
+                  value={addDriveUrl}
+                  onChange={(e) => setAddDriveUrl(e.target.value)}
+                  placeholder="Optional: Attach Google Drive / Doc URL..."
+                  aria-label="Attach Google Drive or Doc URL"
+                  className="flex-1 min-h-[40px] px-3 py-1.5 rounded-xl bg-[#000000] border border-[#262626] text-xs text-[#F5F5F5] placeholder-[#A3A3A3]/60"
+                />
+                <button
+                  type="button"
+                  onClick={handleAttachToNewNote}
+                  className="min-h-[40px] px-3 py-1.5 rounded-xl bg-[#181818] border border-[#262626] text-xs font-medium text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 transition-colors whitespace-nowrap shrink-0"
+                >
+                  Attach Link
+                </button>
+              </div>
               {pendingClip ? (
                 <VoiceNotePlayer
                   voiceNote={pendingClip.meta}
@@ -344,6 +411,72 @@ export function ReferencePanel({
                         }
                       />
                     </div>
+                  </div>
+                  {note.driveLinks && note.driveLinks.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5" data-action-hover="drive">
+                      {note.driveLinks.map((link) => (
+                        <div
+                          key={link.id}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#000000] border border-[#262626] text-xs"
+                        >
+                          <a
+                            href={link.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 text-[#38BDF8] hover:underline"
+                          >
+                            <Link2 className="w-3 h-3 shrink-0" aria-hidden="true" />
+                            <span className="max-w-[160px] truncate">{link.title}</span>
+                            <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onUpdate(note.id, {
+                                driveLinks: (note.driveLinks || []).filter(
+                                  (d) => d.id !== link.id
+                                ),
+                              })
+                            }
+                            aria-label={`Remove link ${link.title}`}
+                            className="text-[#A3A3A3] hover:text-[#FB7185]"
+                          >
+                            <X className="w-3 h-3" aria-hidden="true" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  <div className="flex gap-1.5" data-action-hover="drive">
+                    <input
+                      type="url"
+                      value={cardDriveUrlMap[note.id] || ''}
+                      onChange={(e) =>
+                        setCardDriveUrlMap((prev) => ({
+                          ...prev,
+                          [note.id]: e.target.value,
+                        }))
+                      }
+                      placeholder="Attach Google Drive / Doc URL..."
+                      aria-label={`Attach Google Drive URL to ${note.title}`}
+                      className="flex-1 min-h-[34px] px-2.5 py-1 rounded-lg bg-[#000000] border border-[#262626] text-xs text-[#F5F5F5] placeholder-[#A3A3A3]/50"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const raw = cardDriveUrlMap[note.id] || '';
+                        const parsed = parseGoogleDriveLink(raw);
+                        if (!parsed) return;
+                        const current = note.driveLinks || [];
+                        if (!current.some((d) => d.url === parsed.url)) {
+                          onUpdate(note.id, { driveLinks: [...current, parsed] });
+                        }
+                        setCardDriveUrlMap((prev) => ({ ...prev, [note.id]: '' }));
+                      }}
+                      className="min-h-[34px] px-2.5 py-1 rounded-lg bg-[#181818] border border-[#262626] text-xs text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 transition-colors whitespace-nowrap shrink-0"
+                    >
+                      Attach
+                    </button>
                   </div>
                   {note.voiceNotes && note.voiceNotes.length > 0 && (
                     <div className="space-y-1.5" data-action-hover="voice">

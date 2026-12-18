@@ -3,8 +3,12 @@ import {
   ArrowRight,
   AudioLines,
   Brain,
+  Calendar,
   CheckCircle2,
+  ExternalLink,
   Inbox as InboxIcon,
+  MapPin,
+  Navigation,
   Plus,
   Share2,
   Trash2,
@@ -13,7 +17,9 @@ import {
 import { MIND_SWEEP_TRIGGERS } from '../data/gtdConstants';
 import type { GoogleSyncRunState } from '../hooks/useGoogleIntegrations';
 import type { InboxItem, VoiceNoteMeta } from '../types/gtd';
+import { buildGoogleMapsDirectionsUrl } from '../utils/googleLinks';
 import { formatShortDate } from '../utils/gtdLogic';
+import { getInboxZeroReflection } from '../utils/hookEngine';
 import { useActionFeedback } from '../hooks/useActionFeedback';
 import {
   appendDictatedText,
@@ -27,6 +33,7 @@ import { VoiceMicButton, VoiceNotePlayer, VoiceNoteRecorder } from './VoiceContr
 interface InboxViewProps {
   inbox: InboxItem[];
   ownerUid?: string;
+  clarifiedThisWeek?: number;
   mindSweepOpen: boolean;
   onOpenMindSweep: () => void;
   onCloseMindSweep: () => void;
@@ -34,6 +41,10 @@ interface InboxViewProps {
   onAddManyToInbox: (items: string[]) => void;
   onDeleteInboxItem: (id: string) => void;
   onStartProcess: () => void;
+  onBlockWeeklyReview?: () => Promise<
+    { ok: boolean; targetDateISO: string; syncedToGoogle: boolean } | void
+  >;
+  onOpenTickler?: () => void;
   googleConnected: boolean;
   googleConnecting: boolean;
   googleTasksInboxEnabled: boolean;
@@ -48,6 +59,7 @@ interface InboxViewProps {
 export function InboxView({
   inbox,
   ownerUid,
+  clarifiedThisWeek = 0,
   mindSweepOpen,
   onOpenMindSweep,
   onCloseMindSweep,
@@ -55,6 +67,8 @@ export function InboxView({
   onAddManyToInbox,
   onDeleteInboxItem,
   onStartProcess,
+  onBlockWeeklyReview,
+  onOpenTickler,
   googleConnected,
   googleConnecting,
   googleTasksInboxEnabled,
@@ -68,6 +82,7 @@ export function InboxView({
   const [quickText, setQuickText] = useState('');
   const [quickError, setQuickError] = useState('');
   const [showVoiceBar, setShowVoiceBar] = useState(false);
+  const [reviewBookedMsg, setReviewBookedMsg] = useState('');
   const hadTextBeforeVoiceRef = useRef(false);
   const [sweepDraft, setSweepDraft] = useState('');
   const [sweepVoiceError, setSweepVoiceError] = useState('');
@@ -176,7 +191,7 @@ export function InboxView({
               setQuickText(e.target.value);
               if (quickError) setQuickError('');
             }}
-            placeholder="Capture anything on your mind and press Enter..."
+            placeholder="Empty your head in 2 seconds..."
             className="flex-1 min-w-0 min-h-[48px] px-4 py-3 rounded-xl bg-[#0D0D0D] border border-[#262626] text-sm text-[#F5F5F5] placeholder-[#A3A3A3]/60 focus:outline-none focus:border-[#E5E5E5]"
           />
           <VoiceMicButton
@@ -267,16 +282,53 @@ export function InboxView({
           <div className="w-11 h-11 rounded-full bg-[#34D399]/10 text-[#34D399] flex items-center justify-center mx-auto">
             <CheckCircle2 className="w-6 h-6" aria-hidden="true" />
           </div>
-          <h2 className="text-lg font-semibold text-[#F5F5F5]">Inbox Zero</h2>
+          <h2 className="text-lg font-semibold text-[#F5F5F5]">
+            Inbox Zero · {getInboxZeroReflection(clarifiedThisWeek).title}
+          </h2>
           <p className="text-sm text-[#A3A3A3] max-w-md mx-auto">
-            Your Inbox is completely clear. Run a quick Mind Sweep if anything is still lingering in the back of your head.
+            {getInboxZeroReflection(clarifiedThisWeek).subtitle}{' '}
+            {getInboxZeroReflection(clarifiedThisWeek).tip}
           </p>
+          {reviewBookedMsg && (
+            <p className="text-xs text-[#34D399]" role="status">
+              {reviewBookedMsg}
+            </p>
+          )}
           <div className="pt-1 flex flex-wrap items-center justify-center gap-2.5">
+            {onBlockWeeklyReview && (
+              <button
+                type="button"
+                onClick={() => {
+                  void onBlockWeeklyReview().then((res) => {
+                    if (res && res.ok) {
+                      setReviewBookedMsg(
+                        res.syncedToGoogle
+                          ? `Weekly Review scheduled on Google Calendar (${formatShortDate(res.targetDateISO)}).`
+                          : `Weekly Review scheduled on ${formatShortDate(res.targetDateISO)}.`
+                      );
+                    }
+                  });
+                }}
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-[#181818] border border-[#262626] text-xs font-medium text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+              >
+                <Calendar className="w-4 h-4 text-[#38BDF8]" aria-hidden="true" />
+                <span>Schedule 30m Weekly Review</span>
+              </button>
+            )}
+            {onOpenTickler && (
+              <button
+                type="button"
+                onClick={onOpenTickler}
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-[#181818] border border-[#262626] text-xs font-medium text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 transition-colors whitespace-nowrap shrink-0"
+              >
+                File a Future Tickler
+              </button>
+            )}
             {onShareInboxZero && (
               <button
                 type="button"
                 onClick={onShareInboxZero}
-                className="min-h-[44px] px-4 py-2 rounded-xl bg-[#34D399]/15 border border-[#34D399]/40 text-xs font-semibold text-[#34D399] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 hover:text-[#F5F5F5] inline-flex items-center gap-2 transition-colors whitespace-nowrap"
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-[#34D399]/15 border border-[#34D399]/40 text-xs font-semibold text-[#34D399] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 hover:text-[#F5F5F5] inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0"
               >
                 <Share2 className="w-4 h-4" aria-hidden="true" />
                 <span>Share Inbox Zero</span>
@@ -285,7 +337,7 @@ export function InboxView({
             <button
               type="button"
               onClick={onOpenMindSweep}
-              className="min-h-[44px] px-4 py-2 rounded-xl bg-[#181818] border border-[#262626] text-xs font-medium text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 transition-colors whitespace-nowrap"
+              className="min-h-[44px] px-4 py-2 rounded-xl bg-[#181818] border border-[#262626] text-xs font-medium text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 transition-colors whitespace-nowrap shrink-0"
             >
               Launch Mind-Sweep Triggers
             </button>
@@ -332,7 +384,7 @@ export function InboxView({
                         <VoiceNotePlayer voiceNote={item.voiceNote} compact />
                       </div>
                     )}
-                    <div className="flex flex-wrap items-center gap-x-2 text-xs text-[#A3A3A3] mt-1 pl-6">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#A3A3A3] mt-1 pl-6">
                       {item.fromTickler && (
                         <>
                           <span className="text-[#FBBF24] font-medium">
@@ -346,6 +398,43 @@ export function InboxView({
                           <span className="text-[#38BDF8] font-medium">
                             From Google Tasks
                           </span>
+                          <span aria-hidden="true">·</span>
+                        </>
+                      )}
+                      {item.source === 'web-share' && (
+                        <>
+                          <span className="text-[#38BDF8] font-medium">
+                            Shared Link
+                          </span>
+                          <span aria-hidden="true">·</span>
+                        </>
+                      )}
+                      {item.detectedLocation && (
+                        <>
+                          <a
+                            href={buildGoogleMapsDirectionsUrl(item.detectedLocation)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 text-[#FBBF24] hover:underline"
+                          >
+                            <MapPin className="w-3 h-3" aria-hidden="true" />
+                            <span>{item.detectedLocation}</span>
+                            <Navigation className="w-3 h-3" aria-hidden="true" />
+                          </a>
+                          <span aria-hidden="true">·</span>
+                        </>
+                      )}
+                      {item.sharedUrl && (
+                        <>
+                          <a
+                            href={item.sharedUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 text-[#38BDF8] hover:underline"
+                          >
+                            <span>Open Link</span>
+                            <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                          </a>
                           <span aria-hidden="true">·</span>
                         </>
                       )}

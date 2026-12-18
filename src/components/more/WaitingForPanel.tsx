@@ -2,11 +2,14 @@ import { useMemo, useState } from 'react';
 import {
   CheckCircle2,
   Clock,
+  Mail,
   Plus,
   Send,
+  Share2,
   Trash2,
 } from 'lucide-react';
 import type { Project, WaitingForItem } from '../../types/gtd';
+import { buildGmailComposeUrl } from '../../utils/googleLinks';
 import { formatShortDate } from '../../utils/gtdLogic';
 import { useActionFeedback } from '../../hooks/useActionFeedback';
 import { VoiceNotePlayer } from '../VoiceControls';
@@ -34,8 +37,30 @@ export function WaitingForPanel({
   const [notes, setNotes] = useState('');
   const [projectId, setProjectId] = useState('');
   const [error, setError] = useState('');
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const { isCompleting, isDeleting, triggerComplete, triggerDelete } =
     useActionFeedback();
+
+  const handleShareItem = async (item: WaitingForItem) => {
+    const shareText = `Waiting on ${item.person}: ${item.title}${
+      item.notes ? ` (${item.notes})` : ''
+    }`;
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({ title: item.title, text: shareText });
+        return;
+      } catch {
+        // Fall back to clipboard if user dismissed or share unavailable.
+      }
+    }
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(shareText);
+      setCopiedId(item.id);
+      window.setTimeout(() => {
+        setCopiedId((prev) => (prev === item.id ? null : prev));
+      }, 2200);
+    }
+  };
 
   const projectMap = useMemo(() => {
     const map = new Map<string, Project>();
@@ -263,14 +288,39 @@ export function WaitingForPanel({
                   </div>
                 </div>
 
-                <div className="flex items-center gap-1.5 self-end sm:self-center shrink-0">
+                <div className="flex flex-wrap items-center gap-1.5 self-end sm:self-center shrink-0">
+                  <a
+                    href={buildGmailComposeUrl({
+                      subject: `Follow-up: ${item.title}`,
+                      body: `Hi ${item.person},\n\nChecking in on: ${item.title}${
+                        item.notes ? `\n\nContext: ${item.notes}` : ''
+                      }`,
+                    })}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => onFollowUp(item.id)}
+                    aria-label={`Follow up with ${item.person} via Gmail`}
+                    className="min-h-[40px] px-3 py-1.5 rounded-xl bg-[#181818] border border-[#262626] text-xs font-medium text-[#38BDF8] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                  >
+                    <Mail className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Gmail</span>
+                  </a>
                   <button
                     type="button"
                     onClick={() => onFollowUp(item.id)}
-                    className="min-h-[40px] px-3 py-1.5 rounded-xl bg-[#181818] border border-[#262626] text-xs font-medium text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+                    className="min-h-[40px] px-3 py-1.5 rounded-xl bg-[#181818] border border-[#262626] text-xs font-medium text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
                   >
                     <Send className="w-3.5 h-3.5 text-[#FBBF24]" aria-hidden="true" />
                     <span>Follow Up</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleShareItem(item)}
+                    aria-label={`Share or delegate ${item.title}`}
+                    className="min-h-[40px] px-2.5 py-1.5 rounded-xl bg-[#181818] border border-[#262626] text-xs font-medium text-[#A3A3A3] hover:text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 transition-colors inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+                  >
+                    <Share2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>{copiedId === item.id ? 'Copied' : 'Share'}</span>
                   </button>
                   <button
                     type="button"

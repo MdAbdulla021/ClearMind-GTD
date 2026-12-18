@@ -31,6 +31,15 @@ export default defineConfig(() => {
           display: 'standalone',
           background_color: '#000000',
           theme_color: '#000000',
+          share_target: {
+            action: '/?share=1',
+            method: 'GET',
+            params: {
+              title: 'title',
+              text: 'text',
+              url: 'url',
+            },
+          },
           icons: [
             {
               src: '/pwa-192x192-v2.png',

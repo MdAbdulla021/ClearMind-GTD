@@ -1,4 +1,13 @@
-import { Cloud, CloudOff, Lock, LogIn, LogOut, RefreshCw, Share2 } from 'lucide-react';
+import {
+  Cloud,
+  CloudOff,
+  Lock,
+  LogIn,
+  LogOut,
+  RefreshCw,
+  Search,
+  Share2,
+} from 'lucide-react';
 import type { SyncStatusBadge } from '../utils/firestoreSync';
 
 interface TopSyncBarProps {
@@ -9,6 +18,7 @@ interface TopSyncBarProps {
   isGuest?: boolean;
   onSignInFromGuest?: () => void;
   onShareApp?: () => void;
+  onOpenSearch?: () => void;
   lockEnabled: boolean;
   onLockNow: () => void;
   onSignOut: () => void;
@@ -22,6 +32,7 @@ export function TopSyncBar({
   isGuest = false,
   onSignInFromGuest,
   onShareApp,
+  onOpenSearch,
   lockEnabled,
   onLockNow,
   onSignOut,
@@ -48,7 +59,7 @@ export function TopSyncBar({
 
   return (
     <header className="sticky top-0 z-20 bg-[#000000]/90 backdrop-blur-md border-b border-[#262626]">
-      <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 h-12 flex items-center justify-between gap-3">
+      <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 h-12 flex items-center justify-between gap-2.5">
         <div className="flex items-center gap-2 min-w-0">
           <img
             src="/favicon.ico"
@@ -56,14 +67,34 @@ export function TopSyncBar({
             className="md:hidden w-6 h-6 rounded-md object-cover shrink-0 border border-[#262626]"
           />
           <span className="md:hidden text-sm font-semibold tracking-tight text-[#F5F5F5] whitespace-nowrap">
-            ClearMind GTD
+            ClearMind
           </span>
-          <span className="hidden md:inline text-xs text-[#A3A3A3] truncate font-mono">
-            {isGuest ? 'Live Demo (saved on this device)' : userEmail}
+          <span className="hidden md:inline text-xs text-[#A3A3A3] truncate font-mono max-w-[200px]">
+            {isGuest ? 'Live Demo' : userEmail}
           </span>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        {onOpenSearch && (
+          <button
+            type="button"
+            onClick={onOpenSearch}
+            aria-label="Search tasks, projects, contexts, reference, or places"
+            className="flex-1 max-w-md min-h-[34px] px-3 rounded-full bg-[#0D0D0D] border border-[#262626] hover:border-[#38BDF8] text-xs text-[#A3A3A3] hover:text-[#F5F5F5] transition-colors flex items-center justify-between gap-2 min-w-0"
+          >
+            <span className="flex items-center gap-2 min-w-0">
+              <Search className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" aria-hidden="true" />
+              <span className="truncate hidden sm:inline">
+                Search tasks, projects, @contexts, reference, or places...
+              </span>
+              <span className="truncate sm:hidden">Search GTD...</span>
+            </span>
+            <kbd className="hidden md:inline-block px-1.5 py-0.5 rounded bg-[#141414] border border-[#262626] text-[10px] font-mono text-[#A3A3A3] shrink-0">
+              /
+            </kbd>
+          </button>
+        )}
+
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <div
             role="status"
             aria-live="polite"
@@ -76,7 +107,7 @@ export function TopSyncBar({
               }`}
               aria-hidden="true"
             />
-            <span className="hidden sm:inline">
+            <span className="hidden lg:inline">
               {isGuest ? 'Demo Mode' : syncStatus.label}
             </span>
           </div>
@@ -97,10 +128,10 @@ export function TopSyncBar({
               onClick={onShareApp}
               aria-label="Share ClearMind GTD"
               title="Share ClearMind GTD"
-              className="min-w-[34px] min-h-[34px] px-2.5 rounded-lg bg-[#0D0D0D] border border-[#262626] text-xs font-medium text-[#A3A3A3] hover:text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+              className="min-w-[34px] min-h-[34px] px-2 sm:px-2.5 rounded-lg bg-[#0D0D0D] border border-[#262626] text-xs font-medium text-[#A3A3A3] hover:text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
             >
               <Share2 className="w-3.5 h-3.5" aria-hidden="true" />
-              <span className="hidden sm:inline">Share</span>
+              <span className="hidden lg:inline">Share</span>
             </button>
           )}
 
@@ -120,10 +151,11 @@ export function TopSyncBar({
             <button
               type="button"
               onClick={onSignInFromGuest}
-              className="min-h-[34px] px-3 rounded-lg bg-[#E5E5E5] border border-[#E5E5E5] text-xs font-semibold text-[#000000] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 hover:text-[#F5F5F5] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+              className="min-h-[34px] px-2.5 sm:px-3 rounded-lg bg-[#E5E5E5] border border-[#E5E5E5] text-xs font-semibold text-[#000000] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 hover:text-[#F5F5F5] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
             >
               <LogIn className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Sign in to Sync</span>
+              <span className="hidden sm:inline">Sign in to Sync</span>
+              <span className="sm:hidden">Sign in</span>
             </button>
           ) : null}
 
@@ -132,10 +164,10 @@ export function TopSyncBar({
             onClick={onSignOut}
             aria-label={isGuest ? 'Exit demo' : 'Sign out'}
             title={isGuest ? 'Exit demo' : 'Sign out'}
-            className="min-w-[34px] min-h-[34px] px-2.5 rounded-lg bg-[#0D0D0D] border border-[#262626] text-xs font-medium text-[#A3A3A3] hover:text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+            className="min-w-[34px] min-h-[34px] px-2 sm:px-2.5 rounded-lg bg-[#0D0D0D] border border-[#262626] text-xs font-medium text-[#A3A3A3] hover:text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
           >
             <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
-            <span className="hidden sm:inline">
+            <span className="hidden lg:inline">
               {isGuest ? 'Exit' : 'Sign Out'}
             </span>
           </button>

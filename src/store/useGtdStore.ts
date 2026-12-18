@@ -13,6 +13,7 @@ import { useOnlineStatus } from '../hooks/usePWAInstall';
 import type {
   CalendarEvent,
   CalendarItemKind,
+  DriveLinkRef,
   EnergyLevel,
   GtdContext,
   GtdStore,
@@ -36,6 +37,7 @@ import {
   mergeGoogleCalendarEvents,
   reconcileInboxWithGoogleTasks,
   type NextActionsSyncPlan,
+  type ScheduleSyncScopeOptions,
 } from '../utils/googleSync';
 import type {
   GoogleCalendarApiEvent,
@@ -406,7 +408,16 @@ export function useGtdStore(cloudOwner: CloudOwner | null) {
 
   // CAPTURE
   const addToInbox = useCallback(
-    (text: string, notes?: string, voiceNote?: VoiceNoteMeta) => {
+    (
+      text: string,
+      notes?: string,
+      voiceNote?: VoiceNoteMeta,
+      meta?: {
+        source?: InboxItem['source'];
+        sharedUrl?: string;
+        detectedLocation?: string;
+      }
+    ) => {
       const trimmed =
         text.trim() ||
         (voiceNote
@@ -421,6 +432,9 @@ export function useGtdStore(cloudOwner: CloudOwner | null) {
             text: trimmed,
             notes: notes?.trim() || undefined,
             voiceNote,
+            source: meta?.source,
+            sharedUrl: meta?.sharedUrl?.trim() || undefined,
+            detectedLocation: meta?.detectedLocation?.trim() || undefined,
             createdAtISO: new Date().toISOString(),
           },
           ...prev.inbox,
@@ -815,6 +829,7 @@ export function useGtdStore(cloudOwner: CloudOwner | null) {
         title?: string;
         outcome?: string;
         supportNotes?: string;
+        driveLinks?: DriveLinkRef[];
         status?: 'active' | 'completed';
         areaId?: string;
         naturalPlan?: Partial<NaturalPlan>;
@@ -1097,7 +1112,8 @@ export function useGtdStore(cloudOwner: CloudOwner | null) {
       title: string,
       tag: string,
       content: string,
-      voiceNotes?: VoiceNoteMeta[]
+      voiceNotes?: VoiceNoteMeta[],
+      driveLinks?: DriveLinkRef[]
     ) => {
       const todayISO = getLocalTodayISO();
       setStore((prev) => ({
@@ -1109,6 +1125,7 @@ export function useGtdStore(cloudOwner: CloudOwner | null) {
             tag: tag.trim() || 'General',
             content: content.trim(),
             voiceNotes: voiceNotes && voiceNotes.length > 0 ? voiceNotes : undefined,
+            driveLinks: driveLinks && driveLinks.length > 0 ? driveLinks : undefined,
             updatedAtISO: todayISO,
           },
           ...prev.reference,
@@ -1119,7 +1136,15 @@ export function useGtdStore(cloudOwner: CloudOwner | null) {
   );
 
   const updateReferenceNote = useCallback(
-    (id: string, patch: { title?: string; tag?: string; content?: string }) => {
+    (
+      id: string,
+      patch: {
+        title?: string;
+        tag?: string;
+        content?: string;
+        driveLinks?: DriveLinkRef[];
+      }
+    ) => {
       const todayISO = getLocalTodayISO();
       setStore((prev) => ({
         ...prev,
@@ -1467,33 +1492,47 @@ export function useGtdStore(cloudOwner: CloudOwner | null) {
     (
       remoteTasks: GoogleTaskApiItem[],
       sourceTaskListId: string,
-      previouslyImportedIds: string[]
-    ): { newItems: InboxItem[]; newlyImportedTaskIds: string[] } => {
+      previouslyImportedIds: string[],
+      options?: ScheduleSyncScopeOptions
+    ): {
+      newItems: InboxItem[];
+      newlyImportedTaskIds: string[];
+      removedInboxIds: string[];
+      nextPreviouslyImportedTaskIds: string[];
+    } => {
       const snapshot = reconcileInboxWithGoogleTasks(
         storeRef.current.inbox,
         storeRef.current.nextActions,
         remoteTasks,
         sourceTaskListId,
-        previouslyImportedIds
+        previouslyImportedIds,
+        options
       );
-      if (snapshot.newItems.length > 0) {
+      if (snapshot.newItems.length > 0 || snapshot.removedInboxIds.length > 0) {
+        const removeSet = new Set(snapshot.removedInboxIds);
         setStore((prev) => {
+          const retained =
+            removeSet.size > 0
+              ? prev.inbox.filter((item) => !removeSet.has(item.id))
+              : prev.inbox;
           const existingIds = new Set(
-            prev.inbox.map((i) => i.googleTaskId).filter(Boolean)
+            retained.map((i) => i.googleTaskId).filter(Boolean)
           );
           const dedupedNew = snapshot.newItems.filter(
             (item) => !item.googleTaskId || !existingIds.has(item.googleTaskId)
           );
-          if (dedupedNew.length === 0) return prev;
+          if (dedupedNew.length === 0 && removeSet.size === 0) return prev;
           return {
             ...prev,
-            inbox: [...dedupedNew, ...prev.inbox],
+            inbox: dedupedNew.length > 0 ? [...dedupedNew, ...retained] : retained,
           };
         });
       }
       return {
         newItems: snapshot.newItems,
         newlyImportedTaskIds: snapshot.newlyImportedTaskIds,
+        removedInboxIds: snapshot.removedInboxIds,
+        nextPreviouslyImportedTaskIds: snapshot.nextPreviouslyImportedTaskIds,
       };
     },
     [setStore]
@@ -1533,36 +1572,39 @@ export function useGtdStore(cloudOwner: CloudOwner | null) {
       const statusMap = new Map(
         plan.localStatusUpdates.map((u) => [u.localActionId, u])
       );
+      const removeActionSet = new Set(plan.toRemoveLocalActionIds || []);
       setStore((prev) => {
-        const updatedActions = prev.nextActions.map((action) => {
-          const remoteCreated = createdRemoteMap.get(action.id);
-          if (remoteCreated) {
-            return {
-              ...action,
-              googleTaskId: remoteCreated.id,
-              googleTaskListId: targetListId,
-              googleUpdatedAtISO: remoteCreated.updated,
-            };
-          }
-          const remotePatched = patchedRemoteMap.get(action.id);
-          if (remotePatched?.updated) {
-            return {
-              ...action,
-              googleUpdatedAtISO: remotePatched.updated,
-            };
-          }
-          const statusUpdate = statusMap.get(action.id);
-          if (statusUpdate) {
-            return {
-              ...action,
-              completed: statusUpdate.completed,
-              completedAtISO: statusUpdate.completedAtISO,
-              googleUpdatedAtISO:
-                statusUpdate.googleUpdatedAtISO ?? action.googleUpdatedAtISO,
-            };
-          }
-          return action;
-        });
+        const updatedActions = prev.nextActions
+          .filter((action) => !removeActionSet.has(action.id))
+          .map((action) => {
+            const remoteCreated = createdRemoteMap.get(action.id);
+            if (remoteCreated) {
+              return {
+                ...action,
+                googleTaskId: remoteCreated.id,
+                googleTaskListId: targetListId,
+                googleUpdatedAtISO: remoteCreated.updated,
+              };
+            }
+            const remotePatched = patchedRemoteMap.get(action.id);
+            if (remotePatched?.updated) {
+              return {
+                ...action,
+                googleUpdatedAtISO: remotePatched.updated,
+              };
+            }
+            const statusUpdate = statusMap.get(action.id);
+            if (statusUpdate) {
+              return {
+                ...action,
+                completed: statusUpdate.completed,
+                completedAtISO: statusUpdate.completedAtISO,
+                googleUpdatedAtISO:
+                  statusUpdate.googleUpdatedAtISO ?? action.googleUpdatedAtISO,
+              };
+            }
+            return action;
+          });
 
         const existingGoogleIds = new Set(
           updatedActions.map((a) => a.googleTaskId).filter(Boolean)

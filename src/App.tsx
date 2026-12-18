@@ -293,6 +293,25 @@ export default function App() {
         return;
       }
 
+      if (code === 'auth/unauthorized-domain') {
+        const host =
+          typeof window !== 'undefined' ? window.location.hostname : '';
+        if (host === '127.0.0.1') {
+          const localhostUrl = window.location.href.replace(
+            '://127.0.0.1',
+            '://localhost'
+          );
+          setAuthError(
+            `127.0.0.1 is not an authorized Firebase domain. Open ${localhostUrl} instead, or add 127.0.0.1 in Firebase Console → Authentication → Settings → Authorized domains.`
+          );
+        } else {
+          setAuthError(
+            `Domain "${host || 'current host'}" is not authorized for Google Sign-In. Add it in Firebase Console → Authentication → Settings → Authorized domains.`
+          );
+        }
+        return;
+      }
+
       setAuthError(
         error instanceof Error
           ? error.message

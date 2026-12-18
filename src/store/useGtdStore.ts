@@ -21,6 +21,7 @@ import type {
   PriorityLevel,
   SomedayCategory,
   TimeEstimate,
+  VoiceNoteMeta,
 } from '../types/gtd';
 import {
   clampStoreForFirestore,
@@ -33,19 +34,28 @@ import {
   parseAndValidateImport,
   surfaceDueTicklerItems,
 } from '../utils/gtdLogic';
+import { buildDefaultVoiceNoteTitle } from '../utils/voiceLogic';
+import { deleteVoiceBlob } from '../utils/voiceStorage';
 
-const STORAGE_KEY = 'clearmind_gtd_store_v1';
+const STORAGE_KEY_PREFIX = 'clearmind_gtd_store_v1';
 const CLOUD_WRITE_DEBOUNCE_MS = 1000;
+
+function getStoreStorageKey(uid: string): string {
+  return `${STORAGE_KEY_PREFIX}_${uid}`;
+}
 
 export interface CloudOwner {
   uid: string;
   email: string;
 }
 
-function loadInitialStore(): GtdStore {
+function loadStoreForOwner(uid?: string): GtdStore {
+  if (!uid) {
+    return createEmptyGtdStore();
+  }
   const todayISO = getLocalTodayISO();
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(getStoreStorageKey(uid));
     if (raw) {
       const parsed = parseAndValidateImport(raw);
       if (parsed.ok) {
@@ -62,7 +72,9 @@ function loadInitialStore(): GtdStore {
 }
 
 export function useGtdStore(cloudOwner: CloudOwner | null) {
-  const [store, setStoreRaw] = useState<GtdStore>(() => loadInitialStore());
+  const [store, setStoreRaw] = useState<GtdStore>(() =>
+    loadStoreForOwner(cloudOwner?.uid)
+  );
   const [hasPendingWrites, setHasPendingWrites] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
@@ -72,6 +84,7 @@ export function useGtdStore(cloudOwner: CloudOwner | null) {
   const storeRef = useRef(store);
   storeRef.current = store;
 
+  const activeOwnerUidRef = useRef<string | null>(cloudOwner?.uid ?? null);
   const localMutationSeqRef = useRef(0);
   const lastSyncedSeqRef = useRef(0);
   const skipNextWriteRef = useRef(false);
@@ -85,14 +98,16 @@ export function useGtdStore(cloudOwner: CloudOwner | null) {
     throw fatalError;
   }
 
-  // Persist local cache immediately on any store change
+  // Persist local cache scoped strictly to the currently authenticated user UID
   useEffect(() => {
+    const uid = cloudOwner?.uid;
+    if (!uid || activeOwnerUidRef.current !== uid) return;
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
+      localStorage.setItem(getStoreStorageKey(uid), JSON.stringify(store));
     } catch {
       // Ignore storage quota errors cleanly
     }
-  }, [store]);
+  }, [store, cloudOwner?.uid]);
 
   const flushCloudWrite = useCallback(
     async (
@@ -166,15 +181,30 @@ export function useGtdStore(cloudOwner: CloudOwner | null) {
 
   // Real-time Firestore onSnapshot listener gated strictly on authenticated owner
   useEffect(() => {
+    if (writeTimerRef.current !== null) {
+      window.clearTimeout(writeTimerRef.current);
+      writeTimerRef.current = null;
+    }
+    localMutationSeqRef.current = 0;
+    lastSyncedSeqRef.current = 0;
+    skipNextWriteRef.current = false;
+    docExistsInCloudRef.current = false;
+    cloudInitializedRef.current = false;
+    initialCreateSentRef.current = false;
+
     if (!cloudOwner) {
-      cloudInitializedRef.current = false;
-      docExistsInCloudRef.current = false;
-      initialCreateSentRef.current = false;
+      activeOwnerUidRef.current = null;
+      setStoreRaw(createEmptyGtdStore());
       setHasPendingWrites(false);
       setIsSaving(false);
       setSyncError(null);
       return;
     }
+
+    activeOwnerUidRef.current = cloudOwner.uid;
+    const initialOwnerStore = loadStoreForOwner(cloudOwner.uid);
+    storeRef.current = initialOwnerStore;
+    setStoreRaw(initialOwnerStore);
 
     const docPath = `users/${cloudOwner.uid}/gtd/state`;
     const docRef = doc(db, 'users', cloudOwner.uid, 'gtd', 'state');
@@ -341,8 +371,12 @@ export function useGtdStore(cloudOwner: CloudOwner | null) {
 
   // CAPTURE
   const addToInbox = useCallback(
-    (text: string, notes?: string) => {
-      const trimmed = text.trim();
+    (text: string, notes?: string, voiceNote?: VoiceNoteMeta) => {
+      const trimmed =
+        text.trim() ||
+        (voiceNote
+          ? buildDefaultVoiceNoteTitle(voiceNote.durationSec, voiceNote.transcript)
+          : '');
       if (!trimmed) return;
       setStore((prev) => ({
         ...prev,
@@ -351,6 +385,7 @@ export function useGtdStore(cloudOwner: CloudOwner | null) {
             id: createId('inb'),
             text: trimmed,
             notes: notes?.trim() || undefined,
+            voiceNote,
             createdAtISO: new Date().toISOString(),
           },
           ...prev.inbox,
@@ -382,6 +417,10 @@ export function useGtdStore(cloudOwner: CloudOwner | null) {
 
   const deleteInboxItem = useCallback(
     (id: string) => {
+      const target = storeRef.current.inbox.find((item) => item.id === id);
+      if (target?.voiceNote?.id) {
+        void deleteVoiceBlob(target.voiceNote.id);
+      }
       setStore((prev) => ({
         ...prev,
         inbox: prev.inbox.filter((item) => item.id !== id),
@@ -393,6 +432,10 @@ export function useGtdStore(cloudOwner: CloudOwner | null) {
   // PROCESS WIZARD OUTCOMES
   const processInboxToTrash = useCallback(
     (inboxId: string) => {
+      const target = storeRef.current.inbox.find((item) => item.id === inboxId);
+      if (target?.voiceNote?.id) {
+        void deleteVoiceBlob(target.voiceNote.id);
+      }
       setStore((prev) => ({
         ...prev,
         inbox: prev.inbox.filter((item) => item.id !== inboxId),
@@ -402,8 +445,19 @@ export function useGtdStore(cloudOwner: CloudOwner | null) {
   );
 
   const processInboxToSomeday = useCallback(
-    (inboxId: string, title: string, category: SomedayCategory, notes?: string) => {
+    (
+      inboxId: string,
+      title: string,
+      category: SomedayCategory,
+      notes?: string,
+      keepVoiceNote = true
+    ) => {
       const todayISO = getLocalTodayISO();
+      const target = storeRef.current.inbox.find((item) => item.id === inboxId);
+      const voiceNote = keepVoiceNote ? target?.voiceNote : undefined;
+      if (!keepVoiceNote && target?.voiceNote?.id) {
+        void deleteVoiceBlob(target.voiceNote.id);
+      }
       setStore((prev) => ({
         ...prev,
         inbox: prev.inbox.filter((item) => item.id !== inboxId),
@@ -413,6 +467,7 @@ export function useGtdStore(cloudOwner: CloudOwner | null) {
             title: title.trim(),
             category,
             notes: notes?.trim() || undefined,
+            voiceNote,
             createdAtISO: todayISO,
           },
           ...prev.someday,
@@ -423,8 +478,19 @@ export function useGtdStore(cloudOwner: CloudOwner | null) {
   );
 
   const processInboxToTickler = useCallback(
-    (inboxId: string, title: string, targetDateISO: string, notes?: string) => {
+    (
+      inboxId: string,
+      title: string,
+      targetDateISO: string,
+      notes?: string,
+      keepVoiceNote = true
+    ) => {
       const todayISO = getLocalTodayISO();
+      const target = storeRef.current.inbox.find((item) => item.id === inboxId);
+      const voiceNote = keepVoiceNote ? target?.voiceNote : undefined;
+      if (!keepVoiceNote && target?.voiceNote?.id) {
+        void deleteVoiceBlob(target.voiceNote.id);
+      }
       setStore((prev) => {
         const nextStore: GtdStore = {
           ...prev,
@@ -435,6 +501,7 @@ export function useGtdStore(cloudOwner: CloudOwner | null) {
               title: title.trim(),
               targetDateISO,
               notes: notes?.trim() || undefined,
+              voiceNote,
             },
             ...prev.tickler,
           ],
@@ -446,8 +513,20 @@ export function useGtdStore(cloudOwner: CloudOwner | null) {
   );
 
   const processInboxToReference = useCallback(
-    (inboxId: string, title: string, tag: string, content: string) => {
+    (
+      inboxId: string,
+      title: string,
+      tag: string,
+      content: string,
+      keepVoiceNote = true
+    ) => {
       const todayISO = getLocalTodayISO();
+      const target = storeRef.current.inbox.find((item) => item.id === inboxId);
+      const voiceNotes =
+        keepVoiceNote && target?.voiceNote ? [target.voiceNote] : undefined;
+      if (!keepVoiceNote && target?.voiceNote?.id) {
+        void deleteVoiceBlob(target.voiceNote.id);
+      }
       setStore((prev) => ({
         ...prev,
         inbox: prev.inbox.filter((item) => item.id !== inboxId),
@@ -457,6 +536,7 @@ export function useGtdStore(cloudOwner: CloudOwner | null) {
             title: title.trim(),
             tag: tag.trim() || 'General',
             content: content.trim(),
+            voiceNotes,
             updatedAtISO: todayISO,
           },
           ...prev.reference,
@@ -467,8 +547,18 @@ export function useGtdStore(cloudOwner: CloudOwner | null) {
   );
 
   const processInboxDoNowTwoMin = useCallback(
-    (inboxId: string, completedActionTitle: string, projectId?: string) => {
+    (
+      inboxId: string,
+      completedActionTitle: string,
+      projectId?: string,
+      keepVoiceNote = false
+    ) => {
       const now = new Date().toISOString();
+      const target = storeRef.current.inbox.find((item) => item.id === inboxId);
+      const voiceNote = keepVoiceNote ? target?.voiceNote : undefined;
+      if (!keepVoiceNote && target?.voiceNote?.id) {
+        void deleteVoiceBlob(target.voiceNote.id);
+      }
       setStore((prev) => ({
         ...prev,
         inbox: prev.inbox.filter((item) => item.id !== inboxId),
@@ -481,6 +571,7 @@ export function useGtdStore(cloudOwner: CloudOwner | null) {
             energy: 'low',
             priority: 'medium',
             projectId,
+            voiceNote,
             completed: true,
             completedAtISO: now,
             createdAtISO: now,
@@ -498,9 +589,15 @@ export function useGtdStore(cloudOwner: CloudOwner | null) {
       title: string,
       person: string,
       notes?: string,
-      projectId?: string
+      projectId?: string,
+      keepVoiceNote = true
     ) => {
       const todayISO = getLocalTodayISO();
+      const target = storeRef.current.inbox.find((item) => item.id === inboxId);
+      const voiceNote = keepVoiceNote ? target?.voiceNote : undefined;
+      if (!keepVoiceNote && target?.voiceNote?.id) {
+        void deleteVoiceBlob(target.voiceNote.id);
+      }
       setStore((prev) => ({
         ...prev,
         inbox: prev.inbox.filter((item) => item.id !== inboxId),
@@ -511,6 +608,7 @@ export function useGtdStore(cloudOwner: CloudOwner | null) {
             person: person.trim(),
             delegatedAtISO: todayISO,
             notes: notes?.trim() || undefined,
+            voiceNote,
             projectId,
             completed: false,
           },
@@ -523,6 +621,10 @@ export function useGtdStore(cloudOwner: CloudOwner | null) {
 
   const processInboxToCalendar = useCallback(
     (inboxId: string, event: Omit<CalendarEvent, 'id'>) => {
+      const target = storeRef.current.inbox.find((item) => item.id === inboxId);
+      if (target?.voiceNote?.id) {
+        void deleteVoiceBlob(target.voiceNote.id);
+      }
       setStore((prev) => ({
         ...prev,
         inbox: prev.inbox.filter((item) => item.id !== inboxId),
@@ -552,9 +654,15 @@ export function useGtdStore(cloudOwner: CloudOwner | null) {
         errandLocation?: string;
         agendaPerson?: string;
         notes?: string;
-      }
+      },
+      keepVoiceNote = false
     ) => {
       const now = new Date().toISOString();
+      const target = storeRef.current.inbox.find((item) => item.id === inboxId);
+      const voiceNote = keepVoiceNote ? target?.voiceNote : undefined;
+      if (!keepVoiceNote && target?.voiceNote?.id) {
+        void deleteVoiceBlob(target.voiceNote.id);
+      }
       setStore((prev) => ({
         ...prev,
         inbox: prev.inbox.filter((item) => item.id !== inboxId),
@@ -562,6 +670,7 @@ export function useGtdStore(cloudOwner: CloudOwner | null) {
           {
             id: createId('na'),
             ...action,
+            voiceNote,
             completed: false,
             createdAtISO: now,
           },
@@ -624,6 +733,10 @@ export function useGtdStore(cloudOwner: CloudOwner | null) {
 
   const deleteNextAction = useCallback(
     (id: string) => {
+      const target = storeRef.current.nextActions.find((a) => a.id === id);
+      if (target?.voiceNote?.id) {
+        void deleteVoiceBlob(target.voiceNote.id);
+      }
       setStore((prev) => ({
         ...prev,
         nextActions: prev.nextActions.filter((a) => a.id !== id),
@@ -696,11 +809,47 @@ export function useGtdStore(cloudOwner: CloudOwner | null) {
 
   const deleteProject = useCallback(
     (id: string) => {
+      const target = storeRef.current.projects.find((p) => p.id === id);
+      target?.voiceNotes?.forEach((vn) => void deleteVoiceBlob(vn.id));
       setStore((prev) => ({
         ...prev,
         projects: prev.projects.filter((p) => p.id !== id),
         nextActions: prev.nextActions.map((a) =>
           a.projectId === id ? { ...a, projectId: undefined } : a
+        ),
+      }));
+    },
+    [setStore]
+  );
+
+  const addProjectVoiceNote = useCallback(
+    (projectId: string, voiceNote: VoiceNoteMeta) => {
+      setStore((prev) => ({
+        ...prev,
+        projects: prev.projects.map((p) =>
+          p.id === projectId
+            ? { ...p, voiceNotes: [voiceNote, ...(p.voiceNotes || [])] }
+            : p
+        ),
+      }));
+    },
+    [setStore]
+  );
+
+  const deleteProjectVoiceNote = useCallback(
+    (projectId: string, voiceNoteId: string) => {
+      void deleteVoiceBlob(voiceNoteId);
+      setStore((prev) => ({
+        ...prev,
+        projects: prev.projects.map((p) =>
+          p.id === projectId
+            ? {
+                ...p,
+                voiceNotes: (p.voiceNotes || []).filter(
+                  (vn) => vn.id !== voiceNoteId
+                ),
+              }
+            : p
         ),
       }));
     },
@@ -784,6 +933,10 @@ export function useGtdStore(cloudOwner: CloudOwner | null) {
 
   const deleteWaitingFor = useCallback(
     (id: string) => {
+      const target = storeRef.current.waitingFor.find((w) => w.id === id);
+      if (target?.voiceNote?.id) {
+        void deleteVoiceBlob(target.voiceNote.id);
+      }
       setStore((prev) => ({
         ...prev,
         waitingFor: prev.waitingFor.filter((w) => w.id !== id),
@@ -852,6 +1005,10 @@ export function useGtdStore(cloudOwner: CloudOwner | null) {
 
   const deleteSomedayItem = useCallback(
     (id: string) => {
+      const target = storeRef.current.someday.find((s) => s.id === id);
+      if (target?.voiceNote?.id) {
+        void deleteVoiceBlob(target.voiceNote.id);
+      }
       setStore((prev) => ({
         ...prev,
         someday: prev.someday.filter((s) => s.id !== id),
@@ -885,6 +1042,10 @@ export function useGtdStore(cloudOwner: CloudOwner | null) {
 
   const deleteTicklerItem = useCallback(
     (id: string) => {
+      const target = storeRef.current.tickler.find((t) => t.id === id);
+      if (target?.voiceNote?.id) {
+        void deleteVoiceBlob(target.voiceNote.id);
+      }
       setStore((prev) => ({
         ...prev,
         tickler: prev.tickler.filter((t) => t.id !== id),
@@ -895,7 +1056,12 @@ export function useGtdStore(cloudOwner: CloudOwner | null) {
 
   // REFERENCE
   const addReferenceNote = useCallback(
-    (title: string, tag: string, content: string) => {
+    (
+      title: string,
+      tag: string,
+      content: string,
+      voiceNotes?: VoiceNoteMeta[]
+    ) => {
       const todayISO = getLocalTodayISO();
       setStore((prev) => ({
         ...prev,
@@ -905,6 +1071,7 @@ export function useGtdStore(cloudOwner: CloudOwner | null) {
             title: title.trim(),
             tag: tag.trim() || 'General',
             content: content.trim(),
+            voiceNotes: voiceNotes && voiceNotes.length > 0 ? voiceNotes : undefined,
             updatedAtISO: todayISO,
           },
           ...prev.reference,
@@ -927,8 +1094,51 @@ export function useGtdStore(cloudOwner: CloudOwner | null) {
     [setStore]
   );
 
+  const addReferenceVoiceNote = useCallback(
+    (noteId: string, voiceNote: VoiceNoteMeta) => {
+      const todayISO = getLocalTodayISO();
+      setStore((prev) => ({
+        ...prev,
+        reference: prev.reference.map((r) =>
+          r.id === noteId
+            ? {
+                ...r,
+                voiceNotes: [voiceNote, ...(r.voiceNotes || [])],
+                updatedAtISO: todayISO,
+              }
+            : r
+        ),
+      }));
+    },
+    [setStore]
+  );
+
+  const deleteReferenceVoiceNote = useCallback(
+    (noteId: string, voiceNoteId: string) => {
+      const todayISO = getLocalTodayISO();
+      void deleteVoiceBlob(voiceNoteId);
+      setStore((prev) => ({
+        ...prev,
+        reference: prev.reference.map((r) =>
+          r.id === noteId
+            ? {
+                ...r,
+                voiceNotes: (r.voiceNotes || []).filter(
+                  (vn) => vn.id !== voiceNoteId
+                ),
+                updatedAtISO: todayISO,
+              }
+            : r
+        ),
+      }));
+    },
+    [setStore]
+  );
+
   const deleteReferenceNote = useCallback(
     (id: string) => {
+      const target = storeRef.current.reference.find((r) => r.id === id);
+      target?.voiceNotes?.forEach((vn) => void deleteVoiceBlob(vn.id));
       setStore((prev) => ({
         ...prev,
         reference: prev.reference.filter((r) => r.id !== id),
@@ -1169,6 +1379,8 @@ export function useGtdStore(cloudOwner: CloudOwner | null) {
     createProject,
     updateProject,
     deleteProject,
+    addProjectVoiceNote,
+    deleteProjectVoiceNote,
     addCalendarEvent,
     deleteCalendarEvent,
     addWaitingFor,
@@ -1182,6 +1394,8 @@ export function useGtdStore(cloudOwner: CloudOwner | null) {
     deleteTicklerItem,
     addReferenceNote,
     updateReferenceNote,
+    addReferenceVoiceNote,
+    deleteReferenceVoiceNote,
     deleteReferenceNote,
     addChecklist,
     toggleChecklistItem,

@@ -10,7 +10,13 @@ import {
 } from './firestoreSync.ts';
 
 describe('firestoreSync pure helpers', () => {
-  it('verifies owner email case-insensitively and requires email verification', () => {
+  it('allows any verified Google user when no allowlist is passed, and enforces optional allowlist', () => {
+    assert.equal(isAllowedOwnerUser('anyone@gmail.com', true), true);
+    assert.equal(isAllowedOwnerUser('another.user@workspace.com', true), true);
+    assert.equal(isAllowedOwnerUser('someone@gmail.com', false), false);
+    assert.equal(isAllowedOwnerUser('', true), false);
+    assert.equal(isAllowedOwnerUser(null, true), false);
+
     assert.equal(
       isAllowedOwnerUser(
         'MMohamedAbdulla2005@gmail.com',
@@ -21,22 +27,10 @@ describe('firestoreSync pure helpers', () => {
     );
     assert.equal(
       isAllowedOwnerUser(
-        'mmohamedabdulla2005@gmail.com',
-        false,
-        'mmohamedabdulla2005@gmail.com'
-      ),
-      false
-    );
-    assert.equal(
-      isAllowedOwnerUser(
         'someone.else@gmail.com',
         true,
         'mmohamedabdulla2005@gmail.com'
       ),
-      false
-    );
-    assert.equal(
-      isAllowedOwnerUser(null, true, 'mmohamedabdulla2005@gmail.com'),
       false
     );
   });

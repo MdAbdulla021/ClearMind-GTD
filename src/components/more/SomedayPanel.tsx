@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { ArrowUpRight, Plus, Trash2 } from 'lucide-react';
 import type { SomedayCategory, SomedayItem } from '../../types/gtd';
 import { useActionFeedback } from '../../hooks/useActionFeedback';
+import { VoiceNotePlayer } from '../VoiceControls';
 
 interface SomedayPanelProps {
   items: SomedayItem[];
@@ -212,6 +213,11 @@ export function SomedayPanel({
                       </>
                     )}
                   </div>
+                  {item.voiceNote && (
+                    <div className="mt-2 max-w-md" data-action-hover="voice">
+                      <VoiceNotePlayer voiceNote={item.voiceNote} compact />
+                    </div>
+                  )}
                 </div>
 
                 <div className="flex items-center gap-1.5 shrink-0">

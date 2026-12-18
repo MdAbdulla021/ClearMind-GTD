@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import type { HorizonsData, NextAction, Project } from '../../types/gtd';
 import { useActionFeedback } from '../../hooks/useActionFeedback';
+import { appendDictatedText } from '../../utils/voiceLogic';
+import { VoiceMicButton } from '../VoiceControls';
 
 interface HorizonsPanelProps {
   horizons: HorizonsData;
@@ -290,12 +292,26 @@ export function HorizonsPanel({
       {/* 40,000 ft & 50,000+ ft */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <section className="p-4 rounded-2xl bg-[#0D0D0D] border border-[#262626] space-y-2">
-          <label
-            htmlFor="h-vision40k"
-            className="block text-sm font-semibold text-[#F5F5F5]"
-          >
-            40,000 ft · 3–5 Year Vision
-          </label>
+          <div className="flex items-center justify-between gap-2">
+            <label
+              htmlFor="h-vision40k"
+              className="block text-sm font-semibold text-[#F5F5F5]"
+            >
+              40,000 ft · 3–5 Year Vision
+            </label>
+            <VoiceMicButton
+              label="Dictate 3-5 year vision"
+              onTranscript={(spoken) =>
+                onUpdateText({
+                  vision40k: appendDictatedText(
+                    horizons.vision40k,
+                    spoken,
+                    'newline'
+                  ),
+                })
+              }
+            />
+          </div>
           <p className="text-xs text-[#A3A3A3]">
             Long-term picture of career, lifestyle, and creative direction.
           </p>
@@ -310,12 +326,26 @@ export function HorizonsPanel({
         </section>
 
         <section className="p-4 rounded-2xl bg-[#0D0D0D] border border-[#262626] space-y-2">
-          <label
-            htmlFor="h-purpose50k"
-            className="block text-sm font-semibold text-[#F5F5F5]"
-          >
-            50,000+ ft · Life Purpose & Principles
-          </label>
+          <div className="flex items-center justify-between gap-2">
+            <label
+              htmlFor="h-purpose50k"
+              className="block text-sm font-semibold text-[#F5F5F5]"
+            >
+              50,000+ ft · Life Purpose &amp; Principles
+            </label>
+            <VoiceMicButton
+              label="Dictate life purpose"
+              onTranscript={(spoken) =>
+                onUpdateText({
+                  purpose50k: appendDictatedText(
+                    horizons.purpose50k,
+                    spoken,
+                    'newline'
+                  ),
+                })
+              }
+            />
+          </div>
           <p className="text-xs text-[#A3A3A3]">
             Why you exist and the core values guiding every commitment.
           </p>

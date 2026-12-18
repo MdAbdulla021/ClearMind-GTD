@@ -11,14 +11,11 @@ import {
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
-export const ALLOWED_EMAIL = (
-  import.meta.env.VITE_ALLOWED_EMAIL || 'mmohamedabdulla2005@gmail.com'
-)
-  .trim()
-  .toLowerCase();
-
-export function isEmailAllowed(email?: string | null): boolean {
-  return Boolean(email && email.trim().toLowerCase() === ALLOWED_EMAIL);
+export function isEmailAllowed(
+  email?: string | null,
+  emailVerified?: boolean
+): boolean {
+  return Boolean(email && email.trim().length > 0 && emailVerified !== false);
 }
 
 const app = initializeApp(firebaseConfig);

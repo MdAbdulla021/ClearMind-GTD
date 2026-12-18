@@ -1,6 +1,14 @@
 export const LOCK_STORAGE_KEY = 'clearmind_gtd_lock_v1';
 export const UNLOCK_SESSION_KEY = 'clearmind_gtd_unlocked_v1';
 
+function getLockStorageKey(uid?: string): string {
+  return uid ? `${LOCK_STORAGE_KEY}_${uid}` : LOCK_STORAGE_KEY;
+}
+
+function getUnlockSessionKey(uid?: string): string {
+  return uid ? `${UNLOCK_SESSION_KEY}_${uid}` : UNLOCK_SESSION_KEY;
+}
+
 export interface LockConfig {
   enabled: boolean;
   hash: string;
@@ -142,10 +150,10 @@ export async function verifyPassphrase(
   return diff === 0;
 }
 
-export function loadLockConfig(): LockConfig | null {
+export function loadLockConfig(uid?: string): LockConfig | null {
   if (typeof window === 'undefined') return null;
   try {
-    const raw = window.localStorage.getItem(LOCK_STORAGE_KEY);
+    const raw = window.localStorage.getItem(getLockStorageKey(uid));
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<LockConfig>;
     if (
@@ -170,41 +178,42 @@ export function loadLockConfig(): LockConfig | null {
   }
 }
 
-export function saveLockConfig(config: LockConfig): void {
+export function saveLockConfig(config: LockConfig, uid?: string): void {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(LOCK_STORAGE_KEY, JSON.stringify(config));
+    window.localStorage.setItem(getLockStorageKey(uid), JSON.stringify(config));
   } catch {
     // Ignore storage quota errors
   }
 }
 
-export function clearLockConfig(): void {
+export function clearLockConfig(uid?: string): void {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.removeItem(LOCK_STORAGE_KEY);
-    window.sessionStorage.removeItem(UNLOCK_SESSION_KEY);
+    window.localStorage.removeItem(getLockStorageKey(uid));
+    window.sessionStorage.removeItem(getUnlockSessionKey(uid));
   } catch {
     // Ignore storage errors
   }
 }
 
-export function isSessionUnlocked(): boolean {
+export function isSessionUnlocked(uid?: string): boolean {
   if (typeof window === 'undefined') return false;
   try {
-    return window.sessionStorage.getItem(UNLOCK_SESSION_KEY) === '1';
+    return window.sessionStorage.getItem(getUnlockSessionKey(uid)) === '1';
   } catch {
     return false;
   }
 }
 
-export function setSessionUnlocked(unlocked: boolean): void {
+export function setSessionUnlocked(unlocked: boolean, uid?: string): void {
   if (typeof window === 'undefined') return;
   try {
+    const key = getUnlockSessionKey(uid);
     if (unlocked) {
-      window.sessionStorage.setItem(UNLOCK_SESSION_KEY, '1');
+      window.sessionStorage.setItem(key, '1');
     } else {
-      window.sessionStorage.removeItem(UNLOCK_SESSION_KEY);
+      window.sessionStorage.removeItem(key);
     }
   } catch {
     // Ignore storage errors

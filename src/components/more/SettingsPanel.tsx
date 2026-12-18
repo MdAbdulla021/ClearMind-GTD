@@ -1,9 +1,10 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Cloud,
   Download,
   Lock,
   LogOut,
+  Mic,
   RotateCcw,
   ShieldCheck,
   ShieldOff,
@@ -15,10 +16,19 @@ import type { GtdStore } from '../../types/gtd';
 import type { SyncStatusBadge } from '../../utils/firestoreSync';
 import { exportGtdData, parseAndValidateImport } from '../../utils/gtdLogic';
 import { validatePassphrase } from '../../utils/privacyLock';
+import {
+  collectReferencedVoiceNoteIds,
+  formatBytesCompact,
+} from '../../utils/voiceLogic';
+import {
+  getVoiceStorageStats,
+  pruneOrphanedVoiceBlobs,
+} from '../../utils/voiceStorage';
 import { PWAInstallButton } from '../PWAInstallButton';
 
 interface SettingsPanelProps {
   store: GtdStore;
+  ownerUid?: string;
   userEmail: string;
   syncStatus: SyncStatusBadge;
   onSignOut: () => void;
@@ -41,6 +51,7 @@ interface SettingsPanelProps {
 
 export function SettingsPanel({
   store,
+  ownerUid,
   userEmail,
   syncStatus,
   onSignOut,
@@ -71,6 +82,27 @@ export function SettingsPanel({
     type: 'success' | 'error';
     text: string;
   } | null>(null);
+  const [voiceStats, setVoiceStats] = useState<{
+    count: number;
+    totalBytes: number;
+  }>({ count: 0, totalBytes: 0 });
+  const [voiceFeedback, setVoiceFeedback] = useState<string | null>(null);
+
+  useEffect(() => {
+    void getVoiceStorageStats(ownerUid).then(setVoiceStats);
+  }, [ownerUid, store]);
+
+  const handlePruneVoiceNotes = async () => {
+    const referenced = collectReferencedVoiceNoteIds(store);
+    const removed = await pruneOrphanedVoiceBlobs(referenced, ownerUid);
+    const nextStats = await getVoiceStorageStats(ownerUid);
+    setVoiceStats(nextStats);
+    setVoiceFeedback(
+      removed > 0
+        ? `Removed ${removed} unused audio ${removed === 1 ? 'clip' : 'clips'} from this device.`
+        : 'All stored audio clips are currently in use.'
+    );
+  };
 
   const handleExport = () => {
     const json = exportGtdData(store);
@@ -519,6 +551,38 @@ export function SettingsPanel({
         </div>
 
         <PWAInstallButton variant="card" />
+      </section>
+
+      {/* Voice Notes Local Storage */}
+      <section className="p-5 rounded-2xl bg-[#0D0D0D] border border-[#262626] space-y-3">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-semibold text-[#F5F5F5] flex items-center gap-2">
+              <Mic className="w-4 h-4 text-[#E5E5E5]" aria-hidden="true" />
+              <span>Voice Notes (Device Audio Cache)</span>
+            </h3>
+            <p className="text-xs text-[#A3A3A3] mt-0.5">
+              Voice transcripts sync to Cloud Firestore. Recorded audio clips are saved locally in IndexedDB ({' '}
+              <span className="font-mono text-[#F5F5F5]">
+                {voiceStats.count} {voiceStats.count === 1 ? 'clip' : 'clips'} ·{' '}
+                {formatBytesCompact(voiceStats.totalBytes)}
+              </span>
+              ).
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => void handlePruneVoiceNotes()}
+            className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-[#181818] border border-[#262626] text-xs font-medium text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 transition-colors whitespace-nowrap"
+          >
+            Clean Up Unused Audio
+          </button>
+        </div>
+        {voiceFeedback && (
+          <p className="text-xs text-[#34D399]" role="status">
+            {voiceFeedback}
+          </p>
+        )}
       </section>
 
       {/* Reset / Start Fresh */}

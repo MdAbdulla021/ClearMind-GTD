@@ -30,6 +30,8 @@ import {
   getActionClarityHint,
   getLocalTodayISO,
 } from '../utils/gtdLogic';
+import { appendDictatedText } from '../utils/voiceLogic';
+import { VoiceMicButton, VoiceNotePlayer } from './VoiceControls';
 
 interface ProcessWizardProps {
   open: boolean;
@@ -37,11 +39,41 @@ interface ProcessWizardProps {
   projects: Project[];
   onClose: () => void;
   onTrash: (inboxId: string) => void;
-  onSomeday: (inboxId: string, title: string, category: SomedayCategory, notes?: string) => void;
-  onTickler: (inboxId: string, title: string, targetDateISO: string, notes?: string) => void;
-  onReference: (inboxId: string, title: string, tag: string, content: string) => void;
-  onDoNowTwoMin: (inboxId: string, completedActionTitle: string, projectId?: string) => void;
-  onDelegate: (inboxId: string, title: string, person: string, notes?: string, projectId?: string) => void;
+  onSomeday: (
+    inboxId: string,
+    title: string,
+    category: SomedayCategory,
+    notes?: string,
+    keepVoiceNote?: boolean
+  ) => void;
+  onTickler: (
+    inboxId: string,
+    title: string,
+    targetDateISO: string,
+    notes?: string,
+    keepVoiceNote?: boolean
+  ) => void;
+  onReference: (
+    inboxId: string,
+    title: string,
+    tag: string,
+    content: string,
+    keepVoiceNote?: boolean
+  ) => void;
+  onDoNowTwoMin: (
+    inboxId: string,
+    completedActionTitle: string,
+    projectId?: string,
+    keepVoiceNote?: boolean
+  ) => void;
+  onDelegate: (
+    inboxId: string,
+    title: string,
+    person: string,
+    notes?: string,
+    projectId?: string,
+    keepVoiceNote?: boolean
+  ) => void;
   onDeferCalendar: (
     inboxId: string,
     ev: { title: string; dateISO: string; timeLabel?: string; kind: CalendarItemKind }
@@ -59,7 +91,8 @@ interface ProcessWizardProps {
       errandLocation?: string;
       agendaPerson?: string;
       notes?: string;
-    }
+    },
+    keepVoiceNote?: boolean
   ) => void;
   onCreateProject: (title: string, outcome: string) => string;
 }
@@ -143,6 +176,8 @@ export function ProcessWizard({
   const [phoneNumber, setPhoneNumber] = useState('');
   const [errandLocation, setErrandLocation] = useState('');
   const [agendaPerson, setAgendaPerson] = useState('');
+  const [keepVoiceAudio, setKeepVoiceAudio] = useState(true);
+  const [keepActionVoiceAudio, setKeepActionVoiceAudio] = useState(false);
 
   const [formError, setFormError] = useState('');
 
@@ -173,6 +208,8 @@ export function ProcessWizard({
     setPhoneNumber('');
     setErrandLocation('');
     setAgendaPerson('');
+    setKeepVoiceAudio(true);
+    setKeepActionVoiceAudio(false);
     setFormError('');
   }, [open, currentItem?.id]);
 
@@ -302,6 +339,11 @@ export function ProcessWizard({
                   <p className="text-xs text-[#A3A3A3] mt-1.5">
                     {currentItem.notes}
                   </p>
+                )}
+                {currentItem.voiceNote && (
+                  <div className="mt-2.5">
+                    <VoiceNotePlayer voiceNote={currentItem.voiceNote} compact />
+                  </div>
                 )}
               </div>
 
@@ -463,6 +505,17 @@ export function ProcessWizard({
                       ))}
                     </select>
                   </div>
+                  {currentItem.voiceNote && (
+                    <label className="flex items-center gap-2 text-xs text-[#A3A3A3] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={keepVoiceAudio}
+                        onChange={(e) => setKeepVoiceAudio(e.target.checked)}
+                        className="rounded border-[#262626] bg-[#0D0D0D] accent-[#A78BFA]"
+                      />
+                      <span>Keep attached voice audio clip</span>
+                    </label>
+                  )}
                   <button
                     type="button"
                     onClick={() =>
@@ -470,7 +523,8 @@ export function ProcessWizard({
                         currentItem.id,
                         currentItem.text,
                         somedayCat,
-                        currentItem.notes
+                        currentItem.notes,
+                        keepVoiceAudio
                       )
                     }
                     className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-[#A78BFA] text-[#000000] text-sm font-semibold hover:bg-[#A78BFA]/90"
@@ -506,6 +560,17 @@ export function ProcessWizard({
                       className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-[#000000] border border-[#262626] text-sm text-[#F5F5F5]"
                     />
                   </div>
+                  {currentItem.voiceNote && (
+                    <label className="flex items-center gap-2 text-xs text-[#A3A3A3] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={keepVoiceAudio}
+                        onChange={(e) => setKeepVoiceAudio(e.target.checked)}
+                        className="rounded border-[#262626] bg-[#0D0D0D] accent-[#FBBF24]"
+                      />
+                      <span>Keep attached voice audio clip</span>
+                    </label>
+                  )}
                   <button
                     type="button"
                     onClick={() => {
@@ -517,7 +582,8 @@ export function ProcessWizard({
                         currentItem.id,
                         currentItem.text,
                         ticklerDate,
-                        currentItem.notes
+                        currentItem.notes,
+                        keepVoiceAudio
                       );
                     }}
                     className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-[#FBBF24] text-[#000000] text-sm font-semibold hover:bg-[#FBBF24]/90"
@@ -555,12 +621,21 @@ export function ProcessWizard({
                     />
                   </div>
                   <div>
-                    <label
-                      htmlFor="proc-ref-content"
-                      className="block text-xs text-[#A3A3A3] mb-1.5"
-                    >
-                      Reference notes
-                    </label>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label
+                        htmlFor="proc-ref-content"
+                        className="block text-xs text-[#A3A3A3]"
+                      >
+                        Reference notes
+                      </label>
+                      <VoiceMicButton
+                        label="Dictate reference notes"
+                        onTranscript={(spoken) =>
+                          setRefContent((prev) => appendDictatedText(prev, spoken))
+                        }
+                        onError={(msg) => setFormError(msg)}
+                      />
+                    </div>
                     <textarea
                       id="proc-ref-content"
                       rows={3}
@@ -570,6 +645,17 @@ export function ProcessWizard({
                       className="w-full px-3.5 py-2.5 rounded-xl bg-[#000000] border border-[#262626] text-sm text-[#F5F5F5]"
                     />
                   </div>
+                  {currentItem.voiceNote && (
+                    <label className="flex items-center gap-2 text-xs text-[#A3A3A3] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={keepVoiceAudio}
+                        onChange={(e) => setKeepVoiceAudio(e.target.checked)}
+                        className="rounded border-[#262626] bg-[#0D0D0D] accent-[#E5E5E5]"
+                      />
+                      <span>Keep attached voice audio clip in Reference</span>
+                    </label>
+                  )}
                   <button
                     type="button"
                     onClick={() =>
@@ -577,7 +663,8 @@ export function ProcessWizard({
                         currentItem.id,
                         currentItem.text,
                         refTag,
-                        refContent || currentItem.text
+                        refContent || currentItem.text,
+                        keepVoiceAudio
                       )
                     }
                     className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-[#E5E5E5] text-[#000000] text-sm font-semibold hover:bg-[#FFFFFF]"
@@ -668,14 +755,24 @@ export function ProcessWizard({
                     >
                       What is the very next physical, visible action?
                     </label>
-                    <input
-                      id="proc-next-action-input"
-                      type="text"
-                      value={actionTitle}
-                      onChange={(e) => setActionTitle(e.target.value)}
-                      placeholder="e.g., Call tire shop on North Ave for winter tire quotes"
-                      className="w-full min-h-[48px] px-4 py-2.5 rounded-xl bg-[#000000] border border-[#262626] text-sm text-[#F5F5F5] focus:outline-none focus:border-[#E5E5E5]"
-                    />
+                    <div className="flex items-center gap-2">
+                      <input
+                        id="proc-next-action-input"
+                        type="text"
+                        value={actionTitle}
+                        onChange={(e) => setActionTitle(e.target.value)}
+                        placeholder="e.g., Call tire shop on North Ave for winter tire quotes"
+                        className="flex-1 min-h-[48px] px-4 py-2.5 rounded-xl bg-[#000000] border border-[#262626] text-sm text-[#F5F5F5] focus:outline-none focus:border-[#E5E5E5]"
+                      />
+                      <VoiceMicButton
+                        size="md"
+                        label="Dictate next physical action"
+                        onTranscript={(spoken) =>
+                          setActionTitle((prev) => appendDictatedText(prev, spoken))
+                        }
+                        onError={(msg) => setFormError(msg)}
+                      />
+                    </div>
                     {clarityHint && (
                       <p className="mt-2 flex items-start gap-2 text-xs text-[#FBBF24]">
                         <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
@@ -831,12 +928,21 @@ export function ProcessWizard({
                     />
                   </div>
                   <div>
-                    <label
-                      htmlFor="proc-delegate-note"
-                      className="block text-xs text-[#A3A3A3] mb-1.5"
-                    >
-                      Handoff note (optional · auto-stamped {todayISO})
-                    </label>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label
+                        htmlFor="proc-delegate-note"
+                        className="block text-xs text-[#A3A3A3]"
+                      >
+                        Handoff note (optional · auto-stamped {todayISO})
+                      </label>
+                      <VoiceMicButton
+                        label="Dictate handoff note"
+                        onTranscript={(spoken) =>
+                          setDelegateNote((prev) => appendDictatedText(prev, spoken))
+                        }
+                        onError={(msg) => setFormError(msg)}
+                      />
+                    </div>
                     <input
                       id="proc-delegate-note"
                       type="text"
@@ -846,6 +952,17 @@ export function ProcessWizard({
                       className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-[#000000] border border-[#262626] text-sm text-[#F5F5F5]"
                     />
                   </div>
+                  {currentItem.voiceNote && (
+                    <label className="flex items-center gap-2 text-xs text-[#A3A3A3] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={keepVoiceAudio}
+                        onChange={(e) => setKeepVoiceAudio(e.target.checked)}
+                        className="rounded border-[#262626] bg-[#0D0D0D] accent-[#FBBF24]"
+                      />
+                      <span>Keep attached voice audio clip</span>
+                    </label>
+                  )}
                   <button
                     type="button"
                     onClick={() => {
@@ -859,7 +976,8 @@ export function ProcessWizard({
                         actionTitle,
                         delegatePerson,
                         delegateNote,
-                        pid
+                        pid,
+                        keepVoiceAudio
                       );
                     }}
                     className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-[#FBBF24] text-[#000000] text-sm font-semibold hover:bg-[#FBBF24]/90 inline-flex items-center justify-center gap-2"
@@ -1030,22 +1148,38 @@ export function ProcessWizard({
                     </div>
                   </div>
 
+                  {currentItem.voiceNote && (
+                    <label className="flex items-center gap-2 text-xs text-[#A3A3A3] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={keepActionVoiceAudio}
+                        onChange={(e) => setKeepActionVoiceAudio(e.target.checked)}
+                        className="rounded border-[#262626] bg-[#0D0D0D] accent-[#38BDF8]"
+                      />
+                      <span>Keep attached voice audio clip on this Next Action</span>
+                    </label>
+                  )}
+
                   <button
                     type="button"
                     onClick={() => {
                       const pid = ensureProjectId();
-                      onDeferNextAction(currentItem.id, {
-                        title: actionTitle.trim(),
-                        context,
-                        timeMinutes,
-                        energy,
-                        priority,
-                        projectId: pid,
-                        phoneNumber: phoneNumber.trim() || undefined,
-                        errandLocation: errandLocation.trim() || undefined,
-                        agendaPerson: agendaPerson.trim() || undefined,
-                        notes: currentItem.notes,
-                      });
+                      onDeferNextAction(
+                        currentItem.id,
+                        {
+                          title: actionTitle.trim(),
+                          context,
+                          timeMinutes,
+                          energy,
+                          priority,
+                          projectId: pid,
+                          phoneNumber: phoneNumber.trim() || undefined,
+                          errandLocation: errandLocation.trim() || undefined,
+                          agendaPerson: agendaPerson.trim() || undefined,
+                          notes: currentItem.notes,
+                        },
+                        keepActionVoiceAudio
+                      );
                     }}
                     className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-[#E5E5E5] border border-[#E5E5E5] text-[#000000] text-sm font-semibold hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 hover:text-[#F5F5F5] transition-colors"
                   >

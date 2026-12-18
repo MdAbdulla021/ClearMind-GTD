@@ -9,6 +9,7 @@ import {
 import type { Project, WaitingForItem } from '../../types/gtd';
 import { formatShortDate } from '../../utils/gtdLogic';
 import { useActionFeedback } from '../../hooks/useActionFeedback';
+import { VoiceNotePlayer } from '../VoiceControls';
 
 interface WaitingForPanelProps {
   items: WaitingForItem[];
@@ -253,6 +254,11 @@ export function WaitingForPanel({
                     </div>
                     {item.notes && (
                       <p className="text-xs text-[#A3A3A3] mt-1">{item.notes}</p>
+                    )}
+                    {item.voiceNote && (
+                      <div className="mt-2 max-w-md" data-action-hover="voice">
+                        <VoiceNotePlayer voiceNote={item.voiceNote} compact />
+                      </div>
                     )}
                   </div>
                 </div>

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -18,15 +18,23 @@ import type {
   PriorityLevel,
   Project,
   TimeEstimate,
+  VoiceNoteMeta,
 } from '../types/gtd';
 import { ALL_CONTEXTS, projectHasNextAction } from '../utils/gtdLogic';
 import { useActionFeedback } from '../hooks/useActionFeedback';
+import { appendDictatedText } from '../utils/voiceLogic';
+import { saveVoiceBlob } from '../utils/voiceStorage';
+import { VoiceMicButton, VoiceNotePlayer, VoiceNoteRecorder } from './VoiceControls';
 
 interface ProjectsViewProps {
   projects: Project[];
   nextActions: NextAction[];
   areas: HorizonArea[];
-  initialSelectedProjectId?: string | null;
+  ownerUid?: string;
+  selectedProjectId: string | null;
+  mobileShowDetail: boolean;
+  onSelectProject: (id: string) => void;
+  onCloseMobileDetail: () => void;
   onCreateProject: (title: string, outcome: string, areaId?: string) => string;
   onUpdateProject: (
     id: string,
@@ -40,6 +48,8 @@ interface ProjectsViewProps {
     }
   ) => void;
   onDeleteProject: (id: string) => void;
+  onAddProjectVoiceNote: (projectId: string, voiceNote: VoiceNoteMeta) => void;
+  onDeleteProjectVoiceNote: (projectId: string, voiceNoteId: string) => void;
   onAddNextAction: (action: {
     title: string;
     context: GtdContext;
@@ -55,19 +65,19 @@ export function ProjectsView({
   projects,
   nextActions,
   areas,
-  initialSelectedProjectId,
+  ownerUid,
+  selectedProjectId,
+  mobileShowDetail,
+  onSelectProject,
+  onCloseMobileDetail,
   onCreateProject,
   onUpdateProject,
   onDeleteProject,
+  onAddProjectVoiceNote,
+  onDeleteProjectVoiceNote,
   onAddNextAction,
   onToggleNextActionComplete,
 }: ProjectsViewProps) {
-  const [selectedId, setSelectedId] = useState<string | null>(
-    initialSelectedProjectId || projects[0]?.id || null
-  );
-  const [mobileShowDetail, setMobileShowDetail] = useState(
-    Boolean(initialSelectedProjectId)
-  );
   const [showNewForm, setShowNewForm] = useState(false);
   const [newTitle, setNewTitle] = useState('');
   const [newOutcome, setNewOutcome] = useState('');
@@ -80,15 +90,9 @@ export function ProjectsView({
 
   // Natural planning disclosure
   const [showNaturalPlan, setShowNaturalPlan] = useState(true);
+  const [voiceError, setVoiceError] = useState('');
   const { isCompleting, isDeleting, triggerComplete, triggerDelete } =
     useActionFeedback();
-
-  useEffect(() => {
-    if (initialSelectedProjectId) {
-      setSelectedId(initialSelectedProjectId);
-      setMobileShowDetail(true);
-    }
-  }, [initialSelectedProjectId]);
 
   const activeProjects = useMemo(
     () => projects.filter((p) => p.status === 'active'),
@@ -100,8 +104,9 @@ export function ProjectsView({
   );
 
   const selectedProject = useMemo(
-    () => projects.find((p) => p.id === selectedId) || null,
-    [projects, selectedId]
+    () =>
+      projects.find((p) => p.id === selectedProjectId) || projects[0] || null,
+    [projects, selectedProjectId]
   );
 
   const selectedProjectActions = useMemo(() => {
@@ -138,8 +143,7 @@ export function ProjectsView({
     setNewAreaId('');
     setFormError('');
     setShowNewForm(false);
-    setSelectedId(id);
-    setMobileShowDetail(true);
+    onSelectProject(id);
   };
 
   const handleAddProjectAction = (e: React.FormEvent) => {
@@ -307,10 +311,7 @@ export function ProjectsView({
                   <button
                     key={project.id}
                     type="button"
-                    onClick={() => {
-                      setSelectedId(project.id);
-                      setMobileShowDetail(true);
-                    }}
+                    onClick={() => onSelectProject(project.id)}
                     className={`w-full px-4 py-3.5 text-left transition-colors ring-1 ring-inset ${
                       isSelected
                         ? 'bg-[#38BDF8]/15 ring-[#38BDF8]'
@@ -356,10 +357,7 @@ export function ProjectsView({
                   <button
                     key={project.id}
                     type="button"
-                    onClick={() => {
-                      setSelectedId(project.id);
-                      setMobileShowDetail(true);
-                    }}
+                    onClick={() => onSelectProject(project.id)}
                     className={`w-full px-4 py-3 text-left flex items-center justify-between gap-2 transition-colors ring-1 ring-inset ${
                       selectedProject?.id === project.id
                         ? 'bg-[#38BDF8]/15 ring-[#38BDF8]'
@@ -401,7 +399,7 @@ export function ProjectsView({
               <div className="lg:hidden">
                 <button
                   type="button"
-                  onClick={() => setMobileShowDetail(false)}
+                  onClick={onCloseMobileDetail}
                   className="px-2.5 py-1 rounded-lg border border-[#262626] text-xs font-medium text-[#E5E5E5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 transition-colors inline-flex items-center gap-1.5"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
@@ -445,8 +443,7 @@ export function ProjectsView({
                     onClick={() =>
                       triggerDelete(selectedProject.id, () => {
                         onDeleteProject(selectedProject.id);
-                        setSelectedId(null);
-                        setMobileShowDetail(false);
+                        onCloseMobileDetail();
                       })
                     }
                     data-action-hover="trash"
@@ -561,15 +558,35 @@ export function ProjectsView({
                 </form>
               </div>
 
-              {/* Project Support Material */}
-              <div className="space-y-2 pt-2 border-t border-[#262626]">
-                <label
-                  htmlFor="proj-support-notes"
-                  className="flex items-center gap-2 text-sm font-semibold text-[#F5F5F5]"
-                >
-                  <FileText className="w-4 h-4 text-[#E5E5E5]" aria-hidden="true" />
-                  <span>Project Support Material</span>
-                </label>
+              {/* Project Support Material & Voice Memos */}
+              <div className="space-y-2.5 pt-2 border-t border-[#262626]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label
+                    htmlFor="proj-support-notes"
+                    className="flex items-center gap-2 text-sm font-semibold text-[#F5F5F5]"
+                  >
+                    <FileText className="w-4 h-4 text-[#E5E5E5]" aria-hidden="true" />
+                    <span>Project Support Material</span>
+                  </label>
+                  <VoiceMicButton
+                    label="Dictate support notes"
+                    onTranscript={(spoken) =>
+                      onUpdateProject(selectedProject.id, {
+                        supportNotes: appendDictatedText(
+                          selectedProject.supportNotes,
+                          spoken,
+                          'newline'
+                        ),
+                      })
+                    }
+                    onError={(msg) => setVoiceError(msg)}
+                  />
+                </div>
+                {voiceError && (
+                  <p className="text-xs text-[#FB7185]" role="alert">
+                    {voiceError}
+                  </p>
+                )}
                 <textarea
                   id="proj-support-notes"
                   rows={3}
@@ -582,6 +599,34 @@ export function ProjectsView({
                   placeholder="Reference notes, constraints, links, or specs supporting this project..."
                   className="w-full px-3.5 py-2.5 rounded-xl bg-[#000000] border border-[#262626] text-sm text-[#F5F5F5] placeholder-[#A3A3A3]/50 focus:outline-none focus:border-[#E5E5E5]"
                 />
+                <VoiceNoteRecorder
+                  compact
+                  label="Record Project Voice Note"
+                  onRecorded={async (clip) => {
+                    await saveVoiceBlob(clip.meta.id, clip.blob, {
+                      ownerUid,
+                      mimeType: clip.meta.mimeType,
+                      durationSec: clip.meta.durationSec,
+                      createdAtISO: clip.meta.createdAtISO,
+                    });
+                    onAddProjectVoiceNote(selectedProject.id, clip.meta);
+                  }}
+                />
+                {selectedProject.voiceNotes &&
+                  selectedProject.voiceNotes.length > 0 && (
+                    <div className="space-y-2 pt-1">
+                      {selectedProject.voiceNotes.map((vn) => (
+                        <VoiceNotePlayer
+                          key={vn.id}
+                          voiceNote={vn}
+                          compact
+                          onDelete={() =>
+                            onDeleteProjectVoiceNote(selectedProject.id, vn.id)
+                          }
+                        />
+                      ))}
+                    </div>
+                  )}
               </div>
 
               {/* Vertical Project Planning: Natural Planning Model (5 Steps) */}
@@ -604,12 +649,28 @@ export function ProjectsView({
                 {showNaturalPlan && (
                   <div className="space-y-3 pt-1">
                     <div>
-                      <label
-                        htmlFor="npm-purpose"
-                        className="block text-xs font-medium text-[#A3A3A3] mb-1"
-                      >
-                        1. Defining Purpose & Principles (Why?)
-                      </label>
+                      <div className="flex items-center justify-between mb-1">
+                        <label
+                          htmlFor="npm-purpose"
+                          className="block text-xs font-medium text-[#A3A3A3]"
+                        >
+                          1. Defining Purpose &amp; Principles (Why?)
+                        </label>
+                        <VoiceMicButton
+                          label="Dictate purpose"
+                          onTranscript={(spoken) =>
+                            onUpdateProject(selectedProject.id, {
+                              naturalPlan: {
+                                purpose: appendDictatedText(
+                                  selectedProject.naturalPlan.purpose,
+                                  spoken
+                                ),
+                              },
+                            })
+                          }
+                          onError={(msg) => setVoiceError(msg)}
+                        />
+                      </div>
                       <input
                         id="npm-purpose"
                         type="text"
@@ -625,12 +686,28 @@ export function ProjectsView({
                     </div>
 
                     <div>
-                      <label
-                        htmlFor="npm-vision"
-                        className="block text-xs font-medium text-[#A3A3A3] mb-1"
-                      >
-                        2. Outcome Visioning (Wild Success)
-                      </label>
+                      <div className="flex items-center justify-between mb-1">
+                        <label
+                          htmlFor="npm-vision"
+                          className="block text-xs font-medium text-[#A3A3A3]"
+                        >
+                          2. Outcome Visioning (Wild Success)
+                        </label>
+                        <VoiceMicButton
+                          label="Dictate vision"
+                          onTranscript={(spoken) =>
+                            onUpdateProject(selectedProject.id, {
+                              naturalPlan: {
+                                vision: appendDictatedText(
+                                  selectedProject.naturalPlan.vision,
+                                  spoken
+                                ),
+                              },
+                            })
+                          }
+                          onError={(msg) => setVoiceError(msg)}
+                        />
+                      </div>
                       <input
                         id="npm-vision"
                         type="text"
@@ -646,12 +723,29 @@ export function ProjectsView({
                     </div>
 
                     <div>
-                      <label
-                        htmlFor="npm-brainstorm"
-                        className="block text-xs font-medium text-[#A3A3A3] mb-1"
-                      >
-                        3. Brainstorming (Ideas without judgment)
-                      </label>
+                      <div className="flex items-center justify-between mb-1">
+                        <label
+                          htmlFor="npm-brainstorm"
+                          className="block text-xs font-medium text-[#A3A3A3]"
+                        >
+                          3. Brainstorming (Ideas without judgment)
+                        </label>
+                        <VoiceMicButton
+                          label="Dictate brainstorming ideas"
+                          onTranscript={(spoken) =>
+                            onUpdateProject(selectedProject.id, {
+                              naturalPlan: {
+                                brainstorm: appendDictatedText(
+                                  selectedProject.naturalPlan.brainstorm,
+                                  spoken,
+                                  'newline'
+                                ),
+                              },
+                            })
+                          }
+                          onError={(msg) => setVoiceError(msg)}
+                        />
+                      </div>
                       <textarea
                         id="npm-brainstorm"
                         rows={2}
@@ -667,12 +761,29 @@ export function ProjectsView({
                     </div>
 
                     <div>
-                      <label
-                        htmlFor="npm-organize"
-                        className="block text-xs font-medium text-[#A3A3A3] mb-1"
-                      >
-                        4. Organizing (Sequence, milestones, components)
-                      </label>
+                      <div className="flex items-center justify-between mb-1">
+                        <label
+                          htmlFor="npm-organize"
+                          className="block text-xs font-medium text-[#A3A3A3]"
+                        >
+                          4. Organizing (Sequence, milestones, components)
+                        </label>
+                        <VoiceMicButton
+                          label="Dictate organizing plan"
+                          onTranscript={(spoken) =>
+                            onUpdateProject(selectedProject.id, {
+                              naturalPlan: {
+                                organize: appendDictatedText(
+                                  selectedProject.naturalPlan.organize,
+                                  spoken,
+                                  'newline'
+                                ),
+                              },
+                            })
+                          }
+                          onError={(msg) => setVoiceError(msg)}
+                        />
+                      </div>
                       <textarea
                         id="npm-organize"
                         rows={2}
@@ -688,12 +799,28 @@ export function ProjectsView({
                     </div>
 
                     <div>
-                      <label
-                        htmlFor="npm-next"
-                        className="block text-xs font-medium text-[#A3A3A3] mb-1"
-                      >
-                        5. Next Actions Summary
-                      </label>
+                      <div className="flex items-center justify-between mb-1">
+                        <label
+                          htmlFor="npm-next"
+                          className="block text-xs font-medium text-[#A3A3A3]"
+                        >
+                          5. Next Actions Summary
+                        </label>
+                        <VoiceMicButton
+                          label="Dictate next actions summary"
+                          onTranscript={(spoken) =>
+                            onUpdateProject(selectedProject.id, {
+                              naturalPlan: {
+                                nextActionsDraft: appendDictatedText(
+                                  selectedProject.naturalPlan.nextActionsDraft,
+                                  spoken
+                                ),
+                              },
+                            })
+                          }
+                          onError={(msg) => setVoiceError(msg)}
+                        />
+                      </div>
                       <input
                         id="npm-next"
                         type="text"

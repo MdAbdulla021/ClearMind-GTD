@@ -5,6 +5,7 @@ import {
   Layers,
   ListChecks,
   Lock,
+  Mic,
   Plus,
 } from 'lucide-react';
 import type { MoreSectionId, TabId } from '../types/gtd';
@@ -14,6 +15,7 @@ interface NavigationProps {
   activeTab: TabId;
   onSelectTab: (tab: TabId) => void;
   onOpenCapture: () => void;
+  onOpenVoiceCapture: () => void;
   onOpenProcess: () => void;
   onSelectMoreSection: (section: MoreSectionId) => void;
   inboxCount: number;
@@ -39,6 +41,7 @@ export function DesktopSidebar({
   activeTab,
   onSelectTab,
   onOpenCapture,
+  onOpenVoiceCapture,
   onOpenProcess,
   onSelectMoreSection,
   inboxCount,
@@ -73,7 +76,7 @@ export function DesktopSidebar({
         )}
       </div>
 
-      <div className="px-4 pt-5 pb-3">
+      <div className="px-4 pt-5 pb-3 space-y-2">
         <button
           type="button"
           onClick={onOpenCapture}
@@ -85,6 +88,20 @@ export function DesktopSidebar({
           </span>
           <kbd className="font-mono text-xs px-1.5 py-0.5 rounded bg-[#000000] border border-[#262626] text-[#A3A3A3]">
             N
+          </kbd>
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenVoiceCapture}
+          className="w-full min-h-[40px] px-4 py-2 rounded-xl bg-[#000000] border border-[#262626] text-[#A3A3A3] hover:text-[#F5F5F5] font-medium text-xs flex items-center justify-between hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#38BDF8]"
+        >
+          <span className="flex items-center gap-2 whitespace-nowrap">
+            <Mic className="w-3.5 h-3.5 text-[#E5E5E5]" aria-hidden="true" />
+            Voice Capture
+          </span>
+          <kbd className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-[#0D0D0D] border border-[#262626] text-[#A3A3A3]">
+            V
           </kbd>
         </button>
       </div>
@@ -189,8 +206,9 @@ export function DesktopSidebar({
           </button>
         )}
         <p className="text-[11px] text-[#A3A3A3] px-1">
-          Press <span className="font-mono text-[#F5F5F5]">N</span> to capture,{' '}
-          <span className="font-mono text-[#F5F5F5]">P</span> to process
+          Press <span className="font-mono text-[#F5F5F5]">N</span> capture,{' '}
+          <span className="font-mono text-[#F5F5F5]">V</span> voice,{' '}
+          <span className="font-mono text-[#F5F5F5]">P</span> process
         </p>
       </div>
     </aside>
@@ -262,18 +280,33 @@ export function MobileBottomNav({
 
 export function FloatingCaptureButton({
   onClick,
+  onVoiceClick,
 }: {
   onClick: () => void;
+  onVoiceClick?: () => void;
 }) {
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-label="Quick Capture thought"
-      className="fixed bottom-20 right-4 md:bottom-7 md:right-7 z-30 min-h-[48px] px-4 py-3 rounded-2xl bg-[#38BDF8] text-[#000000] font-semibold text-sm flex items-center gap-2 shadow-lg shadow-black/40 hover:bg-[#56CCF9] active:scale-[0.98] transition-all whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#38BDF8]"
-    >
-      <Plus className="w-4 h-4 stroke-[2.5]" aria-hidden="true" />
-      <span>Capture</span>
-    </button>
+    <div className="fixed bottom-20 right-4 md:bottom-7 md:right-7 z-30 flex items-center gap-2.5">
+      {onVoiceClick && (
+        <button
+          type="button"
+          onClick={onVoiceClick}
+          aria-label="Quick Voice Capture"
+          title="Quick Voice Capture (V)"
+          className="min-h-[48px] min-w-[48px] px-3.5 py-3 rounded-2xl bg-[#0D0D0D] border border-[#262626] text-[#F5F5F5] shadow-lg shadow-black/50 hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 active:scale-[0.98] transition-all flex items-center justify-center focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#38BDF8]"
+        >
+          <Mic className="w-4 h-4 text-[#E5E5E5]" aria-hidden="true" />
+        </button>
+      )}
+      <button
+        type="button"
+        onClick={onClick}
+        aria-label="Quick Capture thought"
+        className="min-h-[48px] px-4 py-3 rounded-2xl bg-[#38BDF8] text-[#000000] font-semibold text-sm flex items-center gap-2 shadow-lg shadow-black/40 hover:bg-[#56CCF9] active:scale-[0.98] transition-all whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#38BDF8]"
+      >
+        <Plus className="w-4 h-4 stroke-[2.5]" aria-hidden="true" />
+        <span>Capture</span>
+      </button>
+    </div>
   );
 }

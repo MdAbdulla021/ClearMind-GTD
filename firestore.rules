@@ -26,7 +26,8 @@ service cloud.firestore {
     function isAllowedOwner(userId) {
       return isSignedIn()
         && request.auth.token.email_verified == true
-        && request.auth.token.email == 'mmohamedabdulla2005@gmail.com'
+        && request.auth.token.email is string
+        && request.auth.token.email.size() > 0
         && request.auth.uid == userId;
     }
 

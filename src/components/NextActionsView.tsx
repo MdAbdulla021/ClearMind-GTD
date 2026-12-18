@@ -17,6 +17,8 @@ import type {
 } from '../types/gtd';
 import { ALL_CONTEXTS } from '../utils/gtdLogic';
 import { useActionFeedback } from '../hooks/useActionFeedback';
+import { appendDictatedText } from '../utils/voiceLogic';
+import { VoiceMicButton, VoiceNotePlayer } from './VoiceControls';
 
 interface NextActionsViewProps {
   nextActions: NextAction[];
@@ -193,17 +195,28 @@ export function NextActionsView({
             <label htmlFor="na-title" className="block text-xs text-[#A3A3A3] mb-1">
               Next physical action
             </label>
-            <input
-              id="na-title"
-              type="text"
-              value={title}
-              onChange={(e) => {
-                setTitle(e.target.value);
-                if (error) setError('');
-              }}
-              placeholder="e.g., Call tire shop on North Ave for winter tire quotes"
-              className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-[#000000] border border-[#262626] text-sm text-[#F5F5F5]"
-            />
+            <div className="flex items-center gap-2">
+              <input
+                id="na-title"
+                type="text"
+                value={title}
+                onChange={(e) => {
+                  setTitle(e.target.value);
+                  if (error) setError('');
+                }}
+                placeholder="e.g., Call tire shop on North Ave for winter tire quotes"
+                className="flex-1 min-h-[44px] px-3.5 py-2 rounded-xl bg-[#000000] border border-[#262626] text-sm text-[#F5F5F5]"
+              />
+              <VoiceMicButton
+                size="md"
+                label="Dictate next physical action"
+                onTranscript={(spoken) => {
+                  setTitle((prev) => appendDictatedText(prev, spoken));
+                  if (error) setError('');
+                }}
+                onError={(msg) => setError(msg)}
+              />
+            </div>
             {error && (
               <p className="text-xs text-[#FB7185] mt-1" role="alert">
                 {error}
@@ -474,6 +487,11 @@ export function NextActionsView({
                                     </>
                                   )}
                                 </div>
+                                {action.voiceNote && (
+                                  <div className="mt-2 max-w-md" data-action-hover="voice">
+                                    <VoiceNotePlayer voiceNote={action.voiceNote} compact />
+                                  </div>
+                                )}
                               </div>
                             </div>
 
@@ -590,6 +608,11 @@ export function NextActionsView({
                                       </>
                                     )}
                                   </div>
+                                  {action.voiceNote && (
+                                    <div className="mt-2 max-w-md" data-action-hover="voice">
+                                      <VoiceNotePlayer voiceNote={action.voiceNote} compact />
+                                    </div>
+                                  )}
                                 </div>
                               </div>
                               <button

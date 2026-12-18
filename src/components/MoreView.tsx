@@ -14,6 +14,7 @@ import type {
   MoreSectionId,
   SomedayCategory,
   TabId,
+  VoiceNoteMeta,
 } from '../types/gtd';
 import type { SyncStatusBadge } from '../utils/firestoreSync';
 import { getProjectsMissingNextAction } from '../utils/gtdLogic';
@@ -28,7 +29,9 @@ import { WeeklyReviewPanel } from './more/WeeklyReviewPanel';
 
 interface MoreViewProps {
   section: MoreSectionId;
+  ownerUid?: string;
   onSelectSection: (section: MoreSectionId) => void;
+  onBackToHub: () => void;
   store: GtdStore;
   onAddWaitingFor: (title: string, person: string, notes?: string, projectId?: string) => void;
   onToggleWaitingComplete: (id: string) => void;
@@ -39,11 +42,18 @@ interface MoreViewProps {
   onDeleteSomeday: (id: string) => void;
   onAddTickler: (title: string, targetDateISO: string, notes?: string) => void;
   onDeleteTickler: (id: string) => void;
-  onAddReference: (title: string, tag: string, content: string) => void;
+  onAddReference: (
+    title: string,
+    tag: string,
+    content: string,
+    voiceNotes?: VoiceNoteMeta[]
+  ) => void;
   onUpdateReference: (
     id: string,
     patch: { title?: string; tag?: string; content?: string }
   ) => void;
+  onAddReferenceVoiceNote: (noteId: string, voiceNote: VoiceNoteMeta) => void;
+  onDeleteReferenceVoiceNote: (noteId: string, voiceNoteId: string) => void;
   onDeleteReference: (id: string) => void;
   onAddChecklist: (title: string, category: string, lines: string[]) => void;
   onToggleChecklistItem: (checklistId: string, itemId: string) => void;
@@ -211,7 +221,7 @@ export function MoreView(props: MoreViewProps) {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <button
           type="button"
-          onClick={() => onSelectSection('hub')}
+          onClick={props.onBackToHub}
           className="min-h-[40px] px-3 py-1.5 rounded-xl bg-[#0D0D0D] border border-[#262626] text-xs font-medium text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 transition-colors inline-flex items-center gap-1.5"
         >
           <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
@@ -268,8 +278,11 @@ export function MoreView(props: MoreViewProps) {
       {section === 'reference' && (
         <ReferencePanel
           notes={store.reference}
+          ownerUid={props.ownerUid}
           onAdd={props.onAddReference}
           onUpdate={props.onUpdateReference}
+          onAddVoiceNote={props.onAddReferenceVoiceNote}
+          onDeleteVoiceNote={props.onDeleteReferenceVoiceNote}
           onDelete={props.onDeleteReference}
         />
       )}
@@ -314,6 +327,7 @@ export function MoreView(props: MoreViewProps) {
       {section === 'settings' && (
         <SettingsPanel
           store={store}
+          ownerUid={props.ownerUid}
           userEmail={props.userEmail}
           syncStatus={props.syncStatus}
           onSignOut={props.onSignOut}

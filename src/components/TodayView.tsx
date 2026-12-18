@@ -28,6 +28,8 @@ import {
   getLocalTodayISO,
 } from '../utils/gtdLogic';
 import { useActionFeedback } from '../hooks/useActionFeedback';
+import { appendDictatedText } from '../utils/voiceLogic';
+import { VoiceMicButton } from './VoiceControls';
 
 interface TodayViewProps {
   calendar: CalendarEvent[];
@@ -242,17 +244,28 @@ export function TodayView({
                 <label htmlFor="cal-title" className="block text-xs text-[#A3A3A3] mb-1">
                   Time or day-specific commitment
                 </label>
-                <input
-                  id="cal-title"
-                  type="text"
-                  value={calTitle}
-                  onChange={(e) => {
-                    setCalTitle(e.target.value);
-                    if (calError) setCalError('');
-                  }}
-                  placeholder="e.g., 14:00 Client architecture review"
-                  className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-[#000000] border border-[#262626] text-sm text-[#F5F5F5] placeholder-[#A3A3A3]/60 focus:outline-none focus:border-[#FB7185]"
-                />
+                <div className="flex items-center gap-2">
+                  <input
+                    id="cal-title"
+                    type="text"
+                    value={calTitle}
+                    onChange={(e) => {
+                      setCalTitle(e.target.value);
+                      if (calError) setCalError('');
+                    }}
+                    placeholder="e.g., 14:00 Client architecture review"
+                    className="flex-1 min-h-[44px] px-3.5 py-2 rounded-xl bg-[#000000] border border-[#262626] text-sm text-[#F5F5F5] placeholder-[#A3A3A3]/60 focus:outline-none focus:border-[#FB7185]"
+                  />
+                  <VoiceMicButton
+                    size="md"
+                    label="Dictate calendar event"
+                    onTranscript={(spoken) => {
+                      setCalTitle((prev) => appendDictatedText(prev, spoken));
+                      if (calError) setCalError('');
+                    }}
+                    onError={(msg) => setCalError(msg)}
+                  />
+                </div>
                 {calError && (
                   <p className="text-xs text-[#FB7185] mt-1" role="alert">
                     {calError}

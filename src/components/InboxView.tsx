@@ -4,18 +4,30 @@ import {
   Brain,
   CheckCircle2,
   Inbox as InboxIcon,
+  Mic,
   Plus,
   Trash2,
   X,
 } from 'lucide-react';
 import { MIND_SWEEP_TRIGGERS } from '../data/gtdConstants';
-import type { InboxItem } from '../types/gtd';
+import type { InboxItem, VoiceNoteMeta } from '../types/gtd';
 import { formatShortDate } from '../utils/gtdLogic';
 import { useActionFeedback } from '../hooks/useActionFeedback';
+import {
+  appendDictatedText,
+  buildDefaultVoiceNoteTitle,
+  splitMindSweepSpeech,
+} from '../utils/voiceLogic';
+import { saveVoiceBlob } from '../utils/voiceStorage';
+import { VoiceMicButton, VoiceNotePlayer, VoiceNoteRecorder } from './VoiceControls';
 
 interface InboxViewProps {
   inbox: InboxItem[];
-  onAddToInbox: (text: string, notes?: string) => void;
+  ownerUid?: string;
+  mindSweepOpen: boolean;
+  onOpenMindSweep: () => void;
+  onCloseMindSweep: () => void;
+  onAddToInbox: (text: string, notes?: string, voiceNote?: VoiceNoteMeta) => void;
   onAddManyToInbox: (items: string[]) => void;
   onDeleteInboxItem: (id: string) => void;
   onStartProcess: () => void;
@@ -23,6 +35,10 @@ interface InboxViewProps {
 
 export function InboxView({
   inbox,
+  ownerUid,
+  mindSweepOpen,
+  onOpenMindSweep,
+  onCloseMindSweep,
   onAddToInbox,
   onAddManyToInbox,
   onDeleteInboxItem,
@@ -30,8 +46,9 @@ export function InboxView({
 }: InboxViewProps) {
   const [quickText, setQuickText] = useState('');
   const [quickError, setQuickError] = useState('');
-  const [showMindSweep, setShowMindSweep] = useState(false);
+  const [showVoiceBar, setShowVoiceBar] = useState(false);
   const [sweepDraft, setSweepDraft] = useState('');
+  const [sweepVoiceError, setSweepVoiceError] = useState('');
   const [checkedPrompts, setCheckedPrompts] = useState<string[]>([]);
   const { isDeleting, triggerDelete } = useActionFeedback();
 
@@ -56,7 +73,7 @@ export function InboxView({
     onAddManyToInbox(lines);
     setSweepDraft('');
     setCheckedPrompts([]);
-    setShowMindSweep(false);
+    onCloseMindSweep();
   };
 
   const toggleTriggerPrompt = (prompt: string) => {
@@ -83,7 +100,7 @@ export function InboxView({
         <div className="flex flex-wrap items-center gap-2.5">
           <button
             type="button"
-            onClick={() => setShowMindSweep(true)}
+            onClick={onOpenMindSweep}
             className="min-h-[44px] px-4 py-2 rounded-xl bg-[#0D0D0D] border border-[#262626] text-xs font-medium text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 flex items-center gap-2 transition-colors whitespace-nowrap"
           >
             <Brain className="w-4 h-4 text-[#A78BFA]" aria-hidden="true" />
@@ -104,7 +121,7 @@ export function InboxView({
       </header>
 
       {/* Inline Fast Capture Bar */}
-      <form onSubmit={handleQuickAdd} className="space-y-1.5">
+      <form onSubmit={handleQuickAdd} className="space-y-2">
         <div className="flex gap-2">
           <label htmlFor="inbox-inline-input" className="sr-only">
             Capture thought into Inbox
@@ -118,8 +135,32 @@ export function InboxView({
               if (quickError) setQuickError('');
             }}
             placeholder="Capture anything on your mind and press Enter..."
-            className="flex-1 min-h-[48px] px-4 py-3 rounded-xl bg-[#0D0D0D] border border-[#262626] text-sm text-[#F5F5F5] placeholder-[#A3A3A3]/60 focus:outline-none focus:border-[#E5E5E5]"
+            className="flex-1 min-w-0 min-h-[48px] px-4 py-3 rounded-xl bg-[#0D0D0D] border border-[#262626] text-sm text-[#F5F5F5] placeholder-[#A3A3A3]/60 focus:outline-none focus:border-[#E5E5E5]"
           />
+          <VoiceMicButton
+            size="md"
+            label="Dictate thought into Inbox"
+            className="min-h-[48px] min-w-[48px]"
+            onTranscript={(spoken) => {
+              setQuickText((prev) => appendDictatedText(prev, spoken));
+              if (quickError) setQuickError('');
+            }}
+            onError={(msg) => setQuickError(msg)}
+          />
+          <button
+            type="button"
+            onClick={() => setShowVoiceBar((v) => !v)}
+            aria-label="Record voice note for Inbox"
+            title="Record voice note"
+            className={`min-h-[48px] min-w-[48px] px-3 rounded-xl border text-xs font-medium flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
+              showVoiceBar
+                ? 'bg-[#38BDF8]/15 border-[#38BDF8] text-[#38BDF8]'
+                : 'bg-[#0D0D0D] border-[#262626] text-[#A3A3A3] hover:text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10'
+            }`}
+          >
+            <Mic className="w-4 h-4" aria-hidden="true" />
+            <span className="hidden md:inline">Voice</span>
+          </button>
           <button
             type="submit"
             className="min-h-[48px] px-4 py-3 rounded-xl bg-[#181818] border border-[#262626] text-sm font-medium text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 flex items-center gap-1.5 transition-colors whitespace-nowrap"
@@ -128,6 +169,34 @@ export function InboxView({
             <span className="hidden sm:inline">Add</span>
           </button>
         </div>
+        {showVoiceBar && (
+          <div className="p-3 rounded-xl bg-[#0D0D0D] border border-[#262626]">
+            <VoiceNoteRecorder
+              autoStart
+              label="Record Voice Note"
+              onRecorded={async (clip) => {
+                const transcript = quickText.trim() || undefined;
+                const meta: VoiceNoteMeta = {
+                  ...clip.meta,
+                  transcript,
+                };
+                await saveVoiceBlob(meta.id, clip.blob, {
+                  ownerUid,
+                  mimeType: meta.mimeType,
+                  durationSec: meta.durationSec,
+                  createdAtISO: meta.createdAtISO,
+                });
+                const title =
+                  transcript ||
+                  buildDefaultVoiceNoteTitle(meta.durationSec, meta.transcript);
+                onAddToInbox(title, undefined, meta);
+                setQuickText('');
+                setQuickError('');
+                setShowVoiceBar(false);
+              }}
+            />
+          </div>
+        )}
         {quickError && (
           <p className="text-xs text-[#FB7185]" role="alert">
             {quickError}
@@ -148,7 +217,7 @@ export function InboxView({
           <div className="pt-1">
             <button
               type="button"
-              onClick={() => setShowMindSweep(true)}
+              onClick={onOpenMindSweep}
               className="min-h-[44px] px-4 py-2 rounded-xl bg-[#181818] border border-[#262626] text-xs font-medium text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 transition-colors"
             >
               Launch Mind-Sweep Triggers
@@ -190,6 +259,11 @@ export function InboxView({
                       <p className="text-xs text-[#A3A3A3] mt-1 pl-6">
                         {item.notes}
                       </p>
+                    )}
+                    {item.voiceNote && (
+                      <div className="mt-2 pl-6 max-w-md" data-action-hover="voice">
+                        <VoiceNotePlayer voiceNote={item.voiceNote} compact />
+                      </div>
                     )}
                     <div className="flex flex-wrap items-center gap-x-2 text-xs text-[#A3A3A3] mt-1 pl-6">
                       {item.fromTickler && (
@@ -238,14 +312,14 @@ export function InboxView({
       )}
 
       {/* MIND-SWEEP HELPER MODAL */}
-      {showMindSweep && (
+      {mindSweepOpen && (
         <div
           role="dialog"
           aria-modal="true"
           aria-labelledby="mindsweep-title"
           className="fixed inset-0 z-50 flex items-end md:items-center justify-center bg-black/75 backdrop-blur-sm p-0 md:p-4"
           onClick={(e) => {
-            if (e.target === e.currentTarget) setShowMindSweep(false);
+            if (e.target === e.currentTarget) onCloseMindSweep();
           }}
         >
           <div className="w-full md:max-w-3xl max-h-[90vh] flex flex-col bg-[#0D0D0D] border-t md:border border-[#262626] rounded-t-3xl md:rounded-2xl shadow-2xl overflow-hidden">
@@ -258,12 +332,12 @@ export function InboxView({
                   GTD Mind-Sweep Incompletion Triggers
                 </h2>
                 <p className="text-xs text-[#A3A3A3] mt-0.5">
-                  Scan these Work & Personal triggers and type one thought per line below.
+                  Scan these Work & Personal triggers and type or dictate one thought per line below.
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => setShowMindSweep(false)}
+                onClick={onCloseMindSweep}
                 aria-label="Close mind-sweep helper"
                 className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl border border-transparent text-[#A3A3A3] hover:text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 transition-colors"
               >
@@ -306,12 +380,32 @@ export function InboxView({
               </div>
 
               <form id="mindsweep-form" onSubmit={handleMindSweepSubmit} className="space-y-2">
-                <label
-                  htmlFor="mindsweep-textarea"
-                  className="block text-xs font-medium text-[#F5F5F5]"
-                >
-                  Brain dump (one item per line)
-                </label>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label
+                    htmlFor="mindsweep-textarea"
+                    className="block text-xs font-medium text-[#F5F5F5]"
+                  >
+                    Brain dump (one item per line · say &ldquo;next item&rdquo; to split lines)
+                  </label>
+                  <VoiceMicButton
+                    showTextLabel
+                    label="Dictate items"
+                    onTranscript={(spoken) => {
+                      const lines = splitMindSweepSpeech(spoken);
+                      if (lines.length === 0) return;
+                      setSweepDraft((prev) =>
+                        appendDictatedText(prev, lines.join('\n'), 'newline')
+                      );
+                      setSweepVoiceError('');
+                    }}
+                    onError={(msg) => setSweepVoiceError(msg)}
+                  />
+                </div>
+                {sweepVoiceError && (
+                  <p className="text-xs text-[#FB7185]" role="alert">
+                    {sweepVoiceError}
+                  </p>
+                )}
                 <textarea
                   id="mindsweep-textarea"
                   rows={4}
@@ -333,7 +427,7 @@ export function InboxView({
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => setShowMindSweep(false)}
+                  onClick={onCloseMindSweep}
                   className="min-h-[44px] px-4 py-2 rounded-xl border border-transparent text-xs font-medium text-[#A3A3A3] hover:text-[#F5F5F5] hover:border-[#38BDF8] hover:bg-[#38BDF8]/10 transition-colors"
                 >
                   Close

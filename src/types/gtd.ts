@@ -25,10 +25,19 @@ export type TimeEstimate = 5 | 15 | 30 | 60;
 export type EnergyLevel = 'low' | 'medium' | 'high';
 export type PriorityLevel = 'high' | 'medium' | 'low';
 
+export interface VoiceNoteMeta {
+  id: string;
+  durationSec: number;
+  mimeType: string;
+  transcript?: string;
+  createdAtISO: string;
+}
+
 export interface InboxItem {
   id: string;
   text: string;
   notes?: string;
+  voiceNote?: VoiceNoteMeta;
   createdAtISO: string;
   fromTickler?: boolean;
   ticklerDateISO?: string;
@@ -46,6 +55,7 @@ export interface NextAction {
   errandLocation?: string;
   agendaPerson?: string;
   notes?: string;
+  voiceNote?: VoiceNoteMeta;
   completed: boolean;
   completedAtISO?: string;
   createdAtISO: string;
@@ -64,6 +74,7 @@ export interface Project {
   title: string;
   outcome: string;
   supportNotes: string;
+  voiceNotes?: VoiceNoteMeta[];
   status: 'active' | 'completed';
   areaId?: string;
   naturalPlan: NaturalPlan;
@@ -89,6 +100,7 @@ export interface WaitingForItem {
   delegatedAtISO: string;
   lastFollowedUpISO?: string;
   notes?: string;
+  voiceNote?: VoiceNoteMeta;
   projectId?: string;
   completed: boolean;
 }
@@ -106,6 +118,7 @@ export interface SomedayItem {
   title: string;
   category: SomedayCategory;
   notes?: string;
+  voiceNote?: VoiceNoteMeta;
   createdAtISO: string;
 }
 
@@ -113,6 +126,7 @@ export interface TicklerItem {
   id: string;
   title: string;
   notes?: string;
+  voiceNote?: VoiceNoteMeta;
   targetDateISO: string; // YYYY-MM-DD
   surfacedOnISO?: string;
 }
@@ -122,6 +136,7 @@ export interface ReferenceNote {
   title: string;
   tag: string;
   content: string;
+  voiceNotes?: VoiceNoteMeta[];
   updatedAtISO: string;
 }
 

@@ -1,22 +1,37 @@
 import { useMemo, useState } from 'react';
 import { Plus, Search, Trash2 } from 'lucide-react';
-import type { ReferenceNote } from '../../types/gtd';
+import type { RecordedVoiceClip } from '../../hooks/useVoiceCapture';
+import type { ReferenceNote, VoiceNoteMeta } from '../../types/gtd';
 import { useActionFeedback } from '../../hooks/useActionFeedback';
+import { appendDictatedText, buildDefaultVoiceNoteTitle } from '../../utils/voiceLogic';
+import { saveVoiceBlob } from '../../utils/voiceStorage';
+import { VoiceMicButton, VoiceNotePlayer, VoiceNoteRecorder } from '../VoiceControls';
 
 interface ReferencePanelProps {
   notes: ReferenceNote[];
-  onAdd: (title: string, tag: string, content: string) => void;
+  ownerUid?: string;
+  onAdd: (
+    title: string,
+    tag: string,
+    content: string,
+    voiceNotes?: VoiceNoteMeta[]
+  ) => void;
   onUpdate: (
     id: string,
     patch: { title?: string; tag?: string; content?: string }
   ) => void;
+  onAddVoiceNote: (noteId: string, voiceNote: VoiceNoteMeta) => void;
+  onDeleteVoiceNote: (noteId: string, voiceNoteId: string) => void;
   onDelete: (id: string) => void;
 }
 
 export function ReferencePanel({
   notes,
+  ownerUid,
   onAdd,
   onUpdate,
+  onAddVoiceNote,
+  onDeleteVoiceNote,
   onDelete,
 }: ReferencePanelProps) {
   const [query, setQuery] = useState('');
@@ -25,6 +40,7 @@ export function ReferencePanel({
   const [title, setTitle] = useState('');
   const [tag, setTag] = useState('General');
   const [content, setContent] = useState('');
+  const [pendingClip, setPendingClip] = useState<RecordedVoiceClip | null>(null);
   const [error, setError] = useState('');
   const { isDeleting, triggerDelete } = useActionFeedback();
 
@@ -48,15 +64,35 @@ export function ReferencePanel({
       .sort((a, b) => a.title.localeCompare(b.title));
   }, [notes, query, selectedTag]);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim() || !content.trim()) {
-      setError('Enter both a title and reference content.');
+    if (!title.trim() || (!content.trim() && !pendingClip)) {
+      setError('Enter a title and either reference text or a voice note.');
       return;
     }
-    onAdd(title, tag, content);
+    let voiceNotes: VoiceNoteMeta[] | undefined;
+    if (pendingClip) {
+      const meta: VoiceNoteMeta = {
+        ...pendingClip.meta,
+        transcript: content.trim() || undefined,
+      };
+      await saveVoiceBlob(meta.id, pendingClip.blob, {
+        ownerUid,
+        mimeType: meta.mimeType,
+        durationSec: meta.durationSec,
+        createdAtISO: meta.createdAtISO,
+      });
+      voiceNotes = [meta];
+    }
+    const finalContent =
+      content.trim() ||
+      (voiceNotes?.[0]
+        ? buildDefaultVoiceNoteTitle(voiceNotes[0].durationSec)
+        : '');
+    onAdd(title, tag, finalContent, voiceNotes);
     setTitle('');
     setContent('');
+    setPendingClip(null);
     setError('');
     setShowAdd(false);
   };
@@ -136,7 +172,7 @@ export function ReferencePanel({
 
       {showAdd && (
         <form
-          onSubmit={handleSubmit}
+          onSubmit={(e) => void handleSubmit(e)}
           className="p-4 rounded-2xl bg-[#0D0D0D] border border-[#262626] space-y-3"
         >
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -170,9 +206,21 @@ export function ReferencePanel({
               />
             </div>
             <div className="sm:col-span-3">
-              <label htmlFor="ref-content" className="block text-xs text-[#A3A3A3] mb-1">
-                Details
-              </label>
+              <div className="flex items-center justify-between mb-1">
+                <label htmlFor="ref-content" className="block text-xs text-[#A3A3A3]">
+                  Details
+                </label>
+                <VoiceMicButton
+                  label="Dictate reference details"
+                  onTranscript={(spoken) => {
+                    setContent((prev) =>
+                      appendDictatedText(prev, spoken, 'newline')
+                    );
+                    if (error) setError('');
+                  }}
+                  onError={(msg) => setError(msg)}
+                />
+              </div>
               <textarea
                 id="ref-content"
                 rows={3}
@@ -184,6 +232,25 @@ export function ReferencePanel({
                 placeholder="Policy numbers, specs, notes..."
                 className="w-full px-3.5 py-2.5 rounded-xl bg-[#000000] border border-[#262626] text-sm text-[#F5F5F5]"
               />
+            </div>
+            <div className="sm:col-span-3">
+              {pendingClip ? (
+                <VoiceNotePlayer
+                  voiceNote={pendingClip.meta}
+                  pendingBlob={pendingClip.blob}
+                  onDelete={() => setPendingClip(null)}
+                  compact
+                />
+              ) : (
+                <VoiceNoteRecorder
+                  compact
+                  label="Attach Voice Note"
+                  onRecorded={(clip) => {
+                    setPendingClip(clip);
+                    if (error) setError('');
+                  }}
+                />
+              )}
             </div>
           </div>
           {error && (
@@ -253,15 +320,58 @@ export function ReferencePanel({
                     </button>
                   </div>
 
-                  <textarea
-                    rows={3}
-                    value={note.content}
-                    onChange={(e) =>
-                      onUpdate(note.id, { content: e.target.value })
-                    }
-                    aria-label={`Edit content for ${note.title}`}
-                    className="w-full px-3 py-2 rounded-xl bg-[#000000] border border-[#262626] text-xs text-[#F5F5F5] whitespace-pre-wrap focus:outline-none focus:border-[#E5E5E5]"
-                  />
+                  <div className="flex items-start gap-2">
+                    <textarea
+                      rows={3}
+                      value={note.content}
+                      onChange={(e) =>
+                        onUpdate(note.id, { content: e.target.value })
+                      }
+                      aria-label={`Edit content for ${note.title}`}
+                      className="flex-1 px-3 py-2 rounded-xl bg-[#000000] border border-[#262626] text-xs text-[#F5F5F5] whitespace-pre-wrap focus:outline-none focus:border-[#E5E5E5]"
+                    />
+                    <div data-action-hover="voice">
+                      <VoiceMicButton
+                        label={`Dictate into ${note.title}`}
+                        onTranscript={(spoken) =>
+                          onUpdate(note.id, {
+                            content: appendDictatedText(
+                              note.content,
+                              spoken,
+                              'newline'
+                            ),
+                          })
+                        }
+                      />
+                    </div>
+                  </div>
+                  {note.voiceNotes && note.voiceNotes.length > 0 && (
+                    <div className="space-y-1.5" data-action-hover="voice">
+                      {note.voiceNotes.map((vn) => (
+                        <VoiceNotePlayer
+                          key={vn.id}
+                          voiceNote={vn}
+                          compact
+                          onDelete={() => onDeleteVoiceNote(note.id, vn.id)}
+                        />
+                      ))}
+                    </div>
+                  )}
+                  <div data-action-hover="voice">
+                    <VoiceNoteRecorder
+                      compact
+                      label="Add Voice Note"
+                      onRecorded={async (clip) => {
+                        await saveVoiceBlob(clip.meta.id, clip.blob, {
+                          ownerUid,
+                          mimeType: clip.meta.mimeType,
+                          durationSec: clip.meta.durationSec,
+                          createdAtISO: clip.meta.createdAtISO,
+                        });
+                        onAddVoiceNote(note.id, clip.meta);
+                      }}
+                    />
+                  </div>
                 </div>
               </div>
             );

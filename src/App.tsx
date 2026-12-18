@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   getRedirectResult,
   onAuthStateChanged,
@@ -21,11 +21,19 @@ import { ProjectsView } from './components/ProjectsView';
 import { QuickCaptureModal } from './components/QuickCaptureModal';
 import { TodayView } from './components/TodayView';
 import { TopSyncBar } from './components/TopSyncBar';
-import { ALLOWED_EMAIL, auth, googleProvider } from './firebase';
+import { auth, googleProvider } from './firebase';
 import { useGtdStore, type CloudOwner } from './store/useGtdStore';
 import type { MoreSectionId, TabId } from './types/gtd';
 import { isAllowedOwnerUser } from './utils/firestoreSync';
 import { getProjectsMissingNextAction } from './utils/gtdLogic';
+import {
+  INITIAL_NAV_SNAPSHOT,
+  buildBrowserNavState,
+  canPopToTargetSnapshot,
+  isClearMindHistoryState,
+  pushNavSnapshot,
+  type AppNavSnapshot,
+} from './utils/navHistory';
 import {
   clearLockConfig,
   isSessionUnlocked,
@@ -56,12 +64,10 @@ export default function App() {
         return;
       }
 
-      if (
-        !isAllowedOwnerUser(user.email, user.emailVerified, ALLOWED_EMAIL)
-      ) {
+      if (!isAllowedOwnerUser(user.email, user.emailVerified)) {
         await signOut(auth);
         setCloudOwner(null);
-        setAuthError('Access restricted to owner.');
+        setAuthError('Please verify your Google account email to sign in.');
         setAuthReady(true);
         return;
       }
@@ -69,7 +75,7 @@ export default function App() {
       setAuthError(null);
       setCloudOwner({
         uid: user.uid,
-        email: user.email || ALLOWED_EMAIL,
+        email: user.email || '',
       });
       setAuthReady(true);
     });
@@ -80,22 +86,126 @@ export default function App() {
   const gtd = useGtdStore(cloudOwner);
   const { store, syncStatus } = gtd;
 
-  const [lockConfig, setLockConfig] = useState<LockConfig | null>(() =>
-    loadLockConfig()
-  );
-  const [unlocked, setUnlocked] = useState<boolean>(() => {
-    const cfg = loadLockConfig();
-    if (!cfg?.enabled) return true;
-    return isSessionUnlocked();
-  });
+  const [lockConfig, setLockConfig] = useState<LockConfig | null>(null);
+  const [unlocked, setUnlocked] = useState<boolean>(true);
 
-  const [activeTab, setActiveTab] = useState<TabId>('today');
-  const [moreSection, setMoreSection] = useState<MoreSectionId>('hub');
-  const [captureOpen, setCaptureOpen] = useState(false);
-  const [processOpen, setProcessOpen] = useState(false);
-  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
+  useEffect(() => {
+    if (!cloudOwner) {
+      setLockConfig(null);
+      setUnlocked(true);
+      return;
+    }
+    const cfg = loadLockConfig(cloudOwner.uid);
+    setLockConfig(cfg);
+    setUnlocked(cfg?.enabled ? isSessionUnlocked(cloudOwner.uid) : true);
+  }, [cloudOwner]);
+
+  const [nav, setNav] = useState<AppNavSnapshot>(INITIAL_NAV_SNAPSHOT);
+  const [captureVoiceMode, setCaptureVoiceMode] = useState(false);
+  const navStackRef = useRef<AppNavSnapshot[]>([INITIAL_NAV_SNAPSHOT]);
+  const navIndexRef = useRef<number>(0);
+  const navRef = useRef<AppNavSnapshot>(nav);
+  navRef.current = nav;
 
   const isLocked = Boolean(lockConfig?.enabled && !unlocked);
+  const workspaceActive = Boolean(cloudOwner && !isLocked);
+
+  // Sync browser History API with in-app navigation so mobile Back steps between tabs/modals instead of exiting
+  useEffect(() => {
+    if (!workspaceActive || typeof window === 'undefined') {
+      navStackRef.current = [INITIAL_NAV_SNAPSHOT];
+      navIndexRef.current = 0;
+      setNav(INITIAL_NAV_SNAPSHOT);
+      setCaptureVoiceMode(false);
+      return;
+    }
+
+    navStackRef.current = [INITIAL_NAV_SNAPSHOT];
+    navIndexRef.current = 0;
+    setNav(INITIAL_NAV_SNAPSHOT);
+    setCaptureVoiceMode(false);
+    window.history.replaceState(
+      buildBrowserNavState(0, INITIAL_NAV_SNAPSHOT),
+      '',
+      window.location.href
+    );
+
+    const handlePopState = (event: PopStateEvent) => {
+      if (isClearMindHistoryState(event.state)) {
+        const nextIdx = Math.max(0, event.state.index);
+        const nextStack = navStackRef.current.slice(0, nextIdx + 1);
+        nextStack[nextIdx] = event.state.snapshot;
+        navStackRef.current = nextStack;
+        navIndexRef.current = nextIdx;
+        setNav(event.state.snapshot);
+        setCaptureVoiceMode(false);
+      }
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, [workspaceActive, cloudOwner?.uid]);
+
+  const navigateTo = useCallback(
+    (
+      patch: Partial<AppNavSnapshot>,
+      options?: { voiceMode?: boolean }
+    ) => {
+      const next: AppNavSnapshot = { ...navRef.current, ...patch };
+      const res = pushNavSnapshot(
+        navStackRef.current,
+        navIndexRef.current,
+        next
+      );
+      if (res.pushed) {
+        navStackRef.current = res.stack;
+        navIndexRef.current = res.index;
+        setNav(next);
+        if (typeof window !== 'undefined') {
+          window.history.pushState(
+            buildBrowserNavState(res.index, next),
+            '',
+            window.location.href
+          );
+        }
+      }
+      setCaptureVoiceMode(Boolean(options?.voiceMode && next.captureOpen));
+    },
+    []
+  );
+
+  const popOrNavigateTo = useCallback(
+    (target: AppNavSnapshot) => {
+      if (
+        typeof window !== 'undefined' &&
+        canPopToTargetSnapshot(
+          navStackRef.current,
+          navIndexRef.current,
+          target
+        ) &&
+        isClearMindHistoryState(window.history.state) &&
+        window.history.state.index === navIndexRef.current
+      ) {
+        window.history.back();
+        return;
+      }
+
+      // Replace current entry cleanly when closing an overlay without a clean parent entry
+      const nextStack = [...navStackRef.current];
+      nextStack[navIndexRef.current] = target;
+      navStackRef.current = nextStack;
+      setNav(target);
+      setCaptureVoiceMode(false);
+      if (typeof window !== 'undefined') {
+        window.history.replaceState(
+          buildBrowserNavState(navIndexRef.current, target),
+          '',
+          window.location.href
+        );
+      }
+    },
+    []
+  );
 
   const missingActionProjectsCount = useMemo(
     () =>
@@ -108,7 +218,7 @@ export default function App() {
     [store.waitingFor]
   );
 
-  // Desktop keyboard shortcuts: N = Quick Capture, P = Process Inbox
+  // Desktop keyboard shortcuts: N = Quick Capture, V = Voice Capture, P = Process Inbox
   useEffect(() => {
     if (!cloudOwner || isLocked) return;
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -123,31 +233,39 @@ export default function App() {
       ) {
         return;
       }
-      if (captureOpen || processOpen) return;
+      if (nav.captureOpen || nav.processOpen || nav.mindSweepOpen) return;
 
       if (e.key === 'n' || e.key === 'N') {
         e.preventDefault();
-        setCaptureOpen(true);
+        navigateTo({ captureOpen: true }, { voiceMode: false });
+      } else if (e.key === 'v' || e.key === 'V') {
+        e.preventDefault();
+        navigateTo({ captureOpen: true }, { voiceMode: true });
       } else if (e.key === 'p' || e.key === 'P') {
         e.preventDefault();
-        setProcessOpen(true);
+        navigateTo({ processOpen: true });
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [cloudOwner, captureOpen, processOpen, isLocked]);
+  }, [
+    cloudOwner,
+    isLocked,
+    nav.captureOpen,
+    nav.processOpen,
+    nav.mindSweepOpen,
+    navigateTo,
+  ]);
 
   const handleGoogleSignIn = async () => {
     setAuthError(null);
     try {
       const result = await signInWithPopup(auth, googleProvider);
       const user = result.user;
-      if (
-        !isAllowedOwnerUser(user.email, user.emailVerified, ALLOWED_EMAIL)
-      ) {
+      if (!isAllowedOwnerUser(user.email, user.emailVerified)) {
         await signOut(auth);
-        setAuthError('Access restricted to owner.');
+        setAuthError('Please verify your Google account email to sign in.');
       }
     } catch (error: unknown) {
       const code =
@@ -168,7 +286,10 @@ export default function App() {
         return;
       }
 
-      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+      if (
+        code === 'auth/popup-closed-by-user' ||
+        code === 'auth/cancelled-popup-request'
+      ) {
         return;
       }
 
@@ -181,8 +302,7 @@ export default function App() {
   };
 
   const handleSignOut = async () => {
-    setCaptureOpen(false);
-    setProcessOpen(false);
+    setCaptureVoiceMode(false);
     await signOut(auth);
     setCloudOwner(null);
   };
@@ -193,14 +313,15 @@ export default function App() {
       return true;
     }
     const ok = await verifyPassphrase(passphrase, lockConfig.hash);
-    if (ok) {
-      setSessionUnlocked(true);
+    if (ok && cloudOwner) {
+      setSessionUnlocked(true, cloudOwner.uid);
       setUnlocked(true);
     }
     return ok;
   };
 
   const handleEnableLock = async (passphrase: string, hint?: string) => {
+    if (!cloudOwner) return;
     const hash = await sha256Hex(passphrase);
     const nextConfig: LockConfig = {
       enabled: true,
@@ -208,9 +329,9 @@ export default function App() {
       hint,
       updatedAt: new Date().toISOString(),
     };
-    saveLockConfig(nextConfig);
+    saveLockConfig(nextConfig, cloudOwner.uid);
     setLockConfig(nextConfig);
-    setSessionUnlocked(true);
+    setSessionUnlocked(true, cloudOwner.uid);
     setUnlocked(true);
   };
 
@@ -233,8 +354,11 @@ export default function App() {
   const handleDisableLock = async (
     currentPassphrase: string
   ): Promise<{ ok: true } | { ok: false; error: string }> => {
+    if (!cloudOwner) {
+      return { ok: false, error: 'Not signed in.' };
+    }
     if (!lockConfig?.hash) {
-      clearLockConfig();
+      clearLockConfig(cloudOwner.uid);
       setLockConfig(null);
       setUnlocked(true);
       return { ok: true };
@@ -243,40 +367,90 @@ export default function App() {
     if (!valid) {
       return { ok: false, error: 'Current PIN or passphrase is incorrect.' };
     }
-    clearLockConfig();
+    clearLockConfig(cloudOwner.uid);
     setLockConfig(null);
     setUnlocked(true);
     return { ok: true };
   };
 
   const handleLockNow = () => {
-    if (!lockConfig?.enabled) return;
-    setCaptureOpen(false);
-    setProcessOpen(false);
-    setSessionUnlocked(false);
+    if (!lockConfig?.enabled || !cloudOwner) return;
+    setSessionUnlocked(false, cloudOwner.uid);
     setUnlocked(false);
   };
 
   const handleSelectTab = (tab: TabId) => {
-    setActiveTab(tab);
-    if (tab === 'more' && moreSection === undefined) {
-      setMoreSection('hub');
+    if (tab === 'projects') {
+      if (nav.activeTab === 'projects' && nav.mobileProjectDetail) {
+        popOrNavigateTo({
+          ...nav,
+          mobileProjectDetail: false,
+          captureOpen: false,
+          processOpen: false,
+          mindSweepOpen: false,
+        });
+        return;
+      }
+      navigateTo({
+        activeTab: 'projects',
+        mobileProjectDetail: false,
+        captureOpen: false,
+        processOpen: false,
+        mindSweepOpen: false,
+      });
+      return;
     }
+
+    if (tab === 'more') {
+      if (nav.activeTab === 'more' && nav.moreSection !== 'hub') {
+        popOrNavigateTo({
+          ...nav,
+          activeTab: 'more',
+          moreSection: 'hub',
+          captureOpen: false,
+          processOpen: false,
+          mindSweepOpen: false,
+        });
+        return;
+      }
+      navigateTo({
+        activeTab: 'more',
+        moreSection: 'hub',
+        captureOpen: false,
+        processOpen: false,
+        mindSweepOpen: false,
+      });
+      return;
+    }
+
+    navigateTo({
+      activeTab: tab,
+      captureOpen: false,
+      processOpen: false,
+      mindSweepOpen: false,
+    });
   };
 
   const handlePromoteSomeday = (somedayId: string) => {
     const newId = gtd.promoteSomedayToProject(somedayId);
     if (newId) {
-      setSelectedProjectId(newId);
-      setActiveTab('projects');
+      navigateTo({
+        activeTab: 'projects',
+        selectedProjectId: newId,
+        mobileProjectDetail: true,
+      });
     }
   };
 
   const handleJump = (tab: TabId, nextMoreSection?: MoreSectionId) => {
-    if (tab === 'more' && nextMoreSection) {
-      setMoreSection(nextMoreSection);
-    }
-    setActiveTab(tab);
+    navigateTo({
+      activeTab: tab,
+      moreSection: tab === 'more' ? nextMoreSection || 'hub' : nav.moreSection,
+      mobileProjectDetail: tab === 'projects' ? false : nav.mobileProjectDetail,
+      captureOpen: false,
+      processOpen: false,
+      mindSweepOpen: false,
+    });
   };
 
   if (!authReady) {
@@ -289,7 +463,7 @@ export default function App() {
             className="w-12 h-12 rounded-2xl object-cover mx-auto border border-[#262626]"
           />
           <p className="text-sm font-medium text-[#F5F5F5]">ClearMind GTD</p>
-          <p className="text-xs text-[#A3A3A3]">Verifying private session...</p>
+          <p className="text-xs text-[#A3A3A3]">Verifying session...</p>
         </div>
       </div>
     );
@@ -300,7 +474,6 @@ export default function App() {
       <AuthGateScreen
         onSignIn={handleGoogleSignIn}
         errorMessage={authError}
-        allowedEmailHint={ALLOWED_EMAIL}
       />
     );
   }
@@ -312,11 +485,16 @@ export default function App() {
   return (
     <div className="min-h-screen bg-[#000000] text-[#F5F5F5]">
       <DesktopSidebar
-        activeTab={activeTab}
+        activeTab={nav.activeTab}
         onSelectTab={handleSelectTab}
-        onOpenCapture={() => setCaptureOpen(true)}
-        onOpenProcess={() => setProcessOpen(true)}
-        onSelectMoreSection={setMoreSection}
+        onOpenCapture={() => navigateTo({ captureOpen: true }, { voiceMode: false })}
+        onOpenVoiceCapture={() =>
+          navigateTo({ captureOpen: true }, { voiceMode: true })
+        }
+        onOpenProcess={() => navigateTo({ processOpen: true })}
+        onSelectMoreSection={(section) =>
+          navigateTo({ activeTab: 'more', moreSection: section })
+        }
         inboxCount={store.inbox.length}
         missingActionProjectsCount={missingActionProjectsCount}
         waitingCount={openWaitingCount}
@@ -335,7 +513,7 @@ export default function App() {
 
         <main className="pb-28 md:pb-16">
           <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
-            {activeTab === 'today' && (
+            {nav.activeTab === 'today' && (
               <TodayView
                 calendar={store.calendar}
                 nextActions={store.nextActions}
@@ -344,22 +522,28 @@ export default function App() {
                 onToggleActionComplete={gtd.toggleNextActionComplete}
                 onAddCalendarEvent={gtd.addCalendarEvent}
                 onDeleteCalendarEvent={gtd.deleteCalendarEvent}
-                onGoToInbox={() => setActiveTab('inbox')}
-                onStartProcess={() => setProcessOpen(true)}
+                onGoToInbox={() => navigateTo({ activeTab: 'inbox' })}
+                onStartProcess={() => navigateTo({ processOpen: true })}
               />
             )}
 
-            {activeTab === 'inbox' && (
+            {nav.activeTab === 'inbox' && (
               <InboxView
                 inbox={store.inbox}
+                ownerUid={cloudOwner.uid}
+                mindSweepOpen={nav.mindSweepOpen}
+                onOpenMindSweep={() => navigateTo({ mindSweepOpen: true })}
+                onCloseMindSweep={() =>
+                  popOrNavigateTo({ ...nav, mindSweepOpen: false })
+                }
                 onAddToInbox={gtd.addToInbox}
                 onAddManyToInbox={gtd.addManyToInbox}
                 onDeleteInboxItem={gtd.deleteInboxItem}
-                onStartProcess={() => setProcessOpen(true)}
+                onStartProcess={() => navigateTo({ processOpen: true })}
               />
             )}
 
-            {activeTab === 'next' && (
+            {nav.activeTab === 'next' && (
               <NextActionsView
                 nextActions={store.nextActions}
                 projects={store.projects}
@@ -369,24 +553,47 @@ export default function App() {
               />
             )}
 
-            {activeTab === 'projects' && (
+            {nav.activeTab === 'projects' && (
               <ProjectsView
                 projects={store.projects}
                 nextActions={store.nextActions}
                 areas={store.horizons.areas20k}
-                initialSelectedProjectId={selectedProjectId}
+                ownerUid={cloudOwner.uid}
+                selectedProjectId={nav.selectedProjectId}
+                mobileShowDetail={nav.mobileProjectDetail}
+                onSelectProject={(id) =>
+                  navigateTo({
+                    selectedProjectId: id,
+                    mobileProjectDetail: true,
+                  })
+                }
+                onCloseMobileDetail={() =>
+                  popOrNavigateTo({ ...nav, mobileProjectDetail: false })
+                }
                 onCreateProject={gtd.createProject}
                 onUpdateProject={gtd.updateProject}
                 onDeleteProject={gtd.deleteProject}
+                onAddProjectVoiceNote={gtd.addProjectVoiceNote}
+                onDeleteProjectVoiceNote={gtd.deleteProjectVoiceNote}
                 onAddNextAction={gtd.addNextAction}
                 onToggleNextActionComplete={gtd.toggleNextActionComplete}
               />
             )}
 
-            {activeTab === 'more' && (
+            {nav.activeTab === 'more' && (
               <MoreView
-                section={moreSection}
-                onSelectSection={setMoreSection}
+                section={nav.moreSection}
+                ownerUid={cloudOwner.uid}
+                onSelectSection={(section) =>
+                  navigateTo({ activeTab: 'more', moreSection: section })
+                }
+                onBackToHub={() =>
+                  popOrNavigateTo({
+                    ...nav,
+                    activeTab: 'more',
+                    moreSection: 'hub',
+                  })
+                }
                 store={store}
                 onAddWaitingFor={gtd.addWaitingFor}
                 onToggleWaitingComplete={gtd.toggleWaitingForComplete}
@@ -399,6 +606,8 @@ export default function App() {
                 onDeleteTickler={gtd.deleteTicklerItem}
                 onAddReference={gtd.addReferenceNote}
                 onUpdateReference={gtd.updateReferenceNote}
+                onAddReferenceVoiceNote={gtd.addReferenceVoiceNote}
+                onDeleteReferenceVoiceNote={gtd.deleteReferenceVoiceNote}
                 onDeleteReference={gtd.deleteReferenceNote}
                 onAddChecklist={gtd.addChecklist}
                 onToggleChecklistItem={gtd.toggleChecklistItem}
@@ -432,25 +641,32 @@ export default function App() {
       </div>
 
       <MobileBottomNav
-        activeTab={activeTab}
+        activeTab={nav.activeTab}
         onSelectTab={handleSelectTab}
         inboxCount={store.inbox.length}
         missingActionProjectsCount={missingActionProjectsCount}
       />
 
-      <FloatingCaptureButton onClick={() => setCaptureOpen(true)} />
+      <FloatingCaptureButton
+        onClick={() => navigateTo({ captureOpen: true }, { voiceMode: false })}
+        onVoiceClick={() =>
+          navigateTo({ captureOpen: true }, { voiceMode: true })
+        }
+      />
 
       <QuickCaptureModal
-        open={captureOpen}
-        onClose={() => setCaptureOpen(false)}
+        open={nav.captureOpen}
+        ownerUid={cloudOwner.uid}
+        initialVoiceMode={captureVoiceMode}
+        onClose={() => popOrNavigateTo({ ...nav, captureOpen: false })}
         onCapture={gtd.addToInbox}
       />
 
       <ProcessWizard
-        open={processOpen}
+        open={nav.processOpen}
         inbox={store.inbox}
         projects={store.projects}
-        onClose={() => setProcessOpen(false)}
+        onClose={() => popOrNavigateTo({ ...nav, processOpen: false })}
         onTrash={gtd.processInboxToTrash}
         onSomeday={gtd.processInboxToSomeday}
         onTickler={gtd.processInboxToTickler}

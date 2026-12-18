@@ -3,6 +3,7 @@ import { CalendarClock, Plus, Trash2 } from 'lucide-react';
 import type { TicklerItem } from '../../types/gtd';
 import { addDaysToISO, formatShortDate, getLocalTodayISO } from '../../utils/gtdLogic';
 import { useActionFeedback } from '../../hooks/useActionFeedback';
+import { VoiceNotePlayer } from '../VoiceControls';
 
 interface TicklerPanelProps {
   items: TicklerItem[];
@@ -293,6 +294,11 @@ export function TicklerPanel({ items, onAdd, onDelete }: TicklerPanelProps) {
                     </div>
                     {item.notes && (
                       <p className="text-xs text-[#A3A3A3] mt-1">{item.notes}</p>
+                    )}
+                    {item.voiceNote && (
+                      <div className="mt-2 max-w-md" data-action-hover="voice">
+                        <VoiceNotePlayer voiceNote={item.voiceNote} compact />
+                      </div>
                     )}
                   </div>
                   <button

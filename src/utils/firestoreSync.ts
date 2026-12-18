@@ -13,13 +13,22 @@ export interface SyncStatusBadge {
   label: string;
 }
 
+/**
+ * Validates that a signed-in Google account has a non-empty, verified email.
+ * When `allowedEmail` is provided (optional allowlist), it also enforces an exact match;
+ * otherwise any verified Google user is allowed to use their own isolated workspace.
+ */
 export function isAllowedOwnerUser(
   email: string | null | undefined,
   emailVerified: boolean | undefined,
-  allowedEmail: string
+  allowedEmail?: string
 ): boolean {
-  if (!email || emailVerified === false) return false;
-  return email.trim().toLowerCase() === allowedEmail.trim().toLowerCase();
+  if (!email || !email.trim() || emailVerified === false) return false;
+  const restricted = allowedEmail?.trim().toLowerCase();
+  if (restricted) {
+    return email.trim().toLowerCase() === restricted;
+  }
+  return true;
 }
 
 export function stripUndefinedDeep<T>(value: T): T {

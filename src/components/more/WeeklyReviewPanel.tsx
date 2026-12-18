@@ -9,6 +9,8 @@ import { WEEKLY_REVIEW_STEPS } from '../../data/gtdConstants';
 import type { MoreSectionId, TabId, WeeklyReviewState } from '../../types/gtd';
 import { formatShortDate } from '../../utils/gtdLogic';
 import { useActionFeedback } from '../../hooks/useActionFeedback';
+import { appendDictatedText } from '../../utils/voiceLogic';
+import { VoiceMicButton } from '../VoiceControls';
 
 interface WeeklyReviewPanelProps {
   review: WeeklyReviewState;
@@ -220,12 +222,22 @@ export function WeeklyReviewPanel({
       {/* Review Reflection & Complete CTA */}
       <div className="p-4 rounded-2xl bg-[#0D0D0D] border border-[#262626] space-y-4">
         <div>
-          <label
-            htmlFor="wr-reflection"
-            className="block text-xs font-medium text-[#F5F5F5] mb-1.5"
-          >
-            Weekly reflection & focus note
-          </label>
+          <div className="flex items-center justify-between mb-1.5">
+            <label
+              htmlFor="wr-reflection"
+              className="block text-xs font-medium text-[#F5F5F5]"
+            >
+              Weekly reflection &amp; focus note
+            </label>
+            <VoiceMicButton
+              label="Dictate weekly reflection"
+              onTranscript={(spoken) =>
+                onUpdateNote(
+                  appendDictatedText(review.reflectionNote, spoken, 'newline')
+                )
+              }
+            />
+          </div>
           <textarea
             id="wr-reflection"
             rows={2}

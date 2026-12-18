@@ -87,6 +87,7 @@ export function surfaceDueTicklerItems(
         id: createId('inb'),
         text: item.title,
         notes: item.notes,
+        voiceNote: item.voiceNote,
         createdAtISO: `${todayISO}T08:00:00`,
         fromTickler: true,
         ticklerDateISO: item.targetDateISO,

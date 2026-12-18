@@ -1,14 +1,39 @@
 {
-  "name": "react-example",
+  "name": "clearmind-gtd",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.0.0",
+  "description": "An open-source, offline-capable Getting Things Done (GTD) workspace with voice capture, multi-user Firebase sync, and installable PWA support.",
+  "license": "MIT",
+  "homepage": "https://clearmind-gtd.ai.studio/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/MdAbdulla021/ClearMind-GTD.git"
+  },
+  "bugs": {
+    "url": "https://github.com/MdAbdulla021/ClearMind-GTD/issues"
+  },
+  "keywords": [
+    "getting-things-done",
+    "gtd",
+    "productivity",
+    "voice-notes",
+    "pwa",
+    "offline-first",
+    "react",
+    "typescript",
+    "tailwindcss",
+    "firebase",
+    "opensource"
+  ],
   "type": "module",
   "scripts": {
     "dev": "vite --port=3000 --host=0.0.0.0",
     "build": "vite build",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "lint:rules": "eslint firestore.rules",
+    "test": "tsx --test src/utils/*.test.ts"
   },
   "dependencies": {
     "@firebase/eslint-plugin-security-rules": "^0.0.2",

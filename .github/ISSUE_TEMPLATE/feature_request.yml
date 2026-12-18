@@ -1,0 +1,36 @@
+name: Feature request
+description: Suggest an improvement aligned with David Allen's GTD methodology
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ClearMind GTD intentionally stays calm, fast, and faithful to David Allen's 5 stages of GTD. Tell us how your idea helps without adding clutter!
+  - type: dropdown
+    id: stage
+    attributes:
+      label: GTD Stage
+      options:
+        - Capture (Quick Capture, Voice Notes, Mind Sweep)
+        - Clarify (Processing Wizard, 2-Minute Rule)
+        - Organize (Next Actions, Projects, Waiting For, Tickler, Someday, Reference)
+        - Reflect (Weekly Review, Six Horizons, Checklists)
+        - Engage (Today Focus, Context/Time/Energy Filters)
+        - Offline / PWA / Developer Experience
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What friction does this solve?
+      description: Describe the real workflow friction you hit.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Sketch how this could look or behave cleanly inside the dark-mode UI.
+    validations:
+      required: true

@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Try Live Hosted App
+    url: https://clearmind-gtd.ai.studio/
+    about: Launch ClearMind GTD directly in your browser or install as a PWA
+  - name: Security Policy
+    url: https://github.com/MdAbdulla021/ClearMind-GTD/blob/main/SECURITY.md
+    about: Learn how ClearMind GTD isolates workspaces and how to report security issues

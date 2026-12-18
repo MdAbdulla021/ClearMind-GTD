@@ -1,6 +1,6 @@
 {
   "name": "ClearMind GTD",
-  "description": "A calm, dark-mode-only Getting Things Done action management workspace built on David Allen's GTD methodology.",
+  "description": "An open-source, dark-mode Getting Things Done (GTD) workspace with voice capture, multi-user Google sync, and offline PWA support.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

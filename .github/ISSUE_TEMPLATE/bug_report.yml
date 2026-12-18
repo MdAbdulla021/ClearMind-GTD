@@ -1,0 +1,55 @@
+name: Bug report
+description: Report a bug or unexpected behavior in ClearMind GTD
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping improve ClearMind GTD! Please share clear reproduction details below.
+  - type: dropdown
+    id: area
+    attributes:
+      label: App Area
+      description: Which part of ClearMind GTD is affected?
+      options:
+        - Google Sign-In & Cloud Sync
+        - Voice Capture & Dictation
+        - Inbox & Clarify Wizard
+        - Today / Next Actions / Projects
+        - More (Waiting For, Tickler, Reference, Horizons, Weekly Review)
+        - Mobile PWA & Back Navigation
+        - Self-Hosting & Build
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Browser & Platform
+      description: Device, OS, and browser or installed PWA version
+      placeholder: "e.g., Chrome 131 on Android 15 (PWA), Edge on Windows 11"
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the expected behavior and what occurred instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open ClearMind GTD...
+        2. Click...
+        3. Observe...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Console or sync banner errors (if any)
+      description: Paste any error message from the top sync bar or browser DevTools (avoid sharing personal tokens).
+      render: text
